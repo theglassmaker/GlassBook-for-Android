@@ -1,0 +1,286 @@
+# GlassBook's interface text: English || 한국어 || Deutsch || Español || Nederlands
+# One line per string; tools/l10n.py writes ui/L10n.kt from this file.
+
+Library || 보관함 || Mediathek || Biblioteca || Bibliotheek
+Discover || 둘러보기 || Entdecken || Descubrir || Ontdekken
+Search || 검색 || Suchen || Buscar || Zoeken
+Settings || 설정 || Einstellungen || Ajustes || Instellingen
+Chapters || 챕터 || Kapitel || Capítulos || Hoofdstukken
+Speed & sound || 속도 및 사운드 || Tempo & Ton || Velocidad y sonido || Snelheid en geluid
+Timer || 타이머 || Timer || Temporizador || Timer
+Timer: {0} || 타이머: {0} || Timer: {0} || Temporizador: {0} || Timer: {0}
+SOUND || 사운드 || TON || SONIDO || GELUID
+Skip silence || 무음 건너뛰기 || Stille überspringen || Omitir silencios || Stiltes overslaan
+Boost voices || 음성 강조 || Stimmen verstärken || Realzar voces || Stemmen versterken
+Shake to restart || 흔들어서 다시 시작 || Schütteln zum Neustarten || Agitar para reiniciar || Schudden om te herstarten
+Off || 끔 || Aus || Desactivado || Uit
+Play || 재생 || Abspielen || Reproducir || Afspelen
+Resume || 이어서 재생 || Fortsetzen || Reanudar || Hervatten
+Back || 뒤로 || Zurück || Atrás || Terug
+Back {0} seconds || {0}초 뒤로 || {0} Sekunden zurück || Retroceder {0} segundos || {0} seconden terug
+Forward {0} seconds || {0}초 앞으로 || {0} Sekunden vor || Avanzar {0} segundos || {0} seconden vooruit
+Today || 오늘 || Heute || Hoy || Vandaag
+Yesterday || 어제 || Gestern || Ayer || Gisteren
+In your library || 보관함에 있음 || In deiner Mediathek || En tu biblioteca || In je bibliotheek
+Added to library || 보관함에 추가됨 || Zur Mediathek hinzugefügt || Añadido a la biblioteca || Toegevoegd aan bibliotheek
+Nothing here yet || 아직 아무것도 없습니다 || Noch nichts hier || Aún no hay nada || Nog niets hier
+See what's new || 새 에피소드 보기 || Neues ansehen || Ver novedades || Bekijk wat nieuw is
+ABOUT || 정보 || INFO || ACERCA DE || OVER
+APPEARANCE || 화면 || DARSTELLUNG || APARIENCIA || WEERGAVE
+System || 시스템 || System || Sistema || Systeem
+Light || 라이트 || Hell || Claro || Licht
+Dark || 다크 || Dunkel || Oscuro || Donker
+Dynamic color || 다이내믹 컬러 || Dynamische Farben || Color dinámico || Dynamische kleuren
+Clear || 모두 지우기 || Leeren || Borrar || Wissen
+Cancel || 취소 || Abbrechen || Cancelar || Annuleren
+Try again || 다시 시도 || Erneut versuchen || Reintentar || Opnieuw proberen
+Allow || 허용 || Erlauben || Permitir || Toestaan
+Not now || 나중에 || Nicht jetzt || Ahora no || Niet nu
+Check for updates || 업데이트 확인 || Nach Updates suchen || Buscar actualizaciones || Controleren op updates
+Crash report || 충돌 보고서 || Absturzbericht || Informe de fallos || Crashrapport
+Send || 보내기 || Senden || Enviar || Versturen
+Checking GitHub… || GitHub 확인 중… || GitHub wird geprüft … || Comprobando GitHub… || GitHub controleren…
+You're on the latest version. || 최신 버전입니다. || Du hast die neueste Version. || Tienes la última versión. || Je hebt de nieuwste versie.
+Update || 업데이트 || Aktualisieren || Actualizar || Bijwerken
+Install || 설치 || Installieren || Instalar || Installeren
+Downloading… {0}% || 다운로드 중… {0}% || Wird geladen … {0} % || Descargando… {0} % || Downloaden… {0}%
+Downloaded and verified. Confirm in Android's installer. || 다운로드와 확인을 마쳤습니다. Android 설치 프로그램에서 확인하세요. || Geladen und geprüft. Im Android-Installationsprogramm bestätigen. || Descargado y verificado. Confirma en el instalador de Android. || Gedownload en gecontroleerd. Bevestig in het installatieprogramma van Android.
+View on GitHub || GitHub에서 보기 || Auf GitHub ansehen || Ver en GitHub || Bekijken op GitHub
+You have {0} || 현재 버전 {0} || Du hast {0} || Tienes {0} || Je hebt {0}
+Bookmarks || 북마크 || Lesezeichen || Marcadores || Bladwijzers
+No bookmarks || 북마크 없음 || Keine Lesezeichen || Sin marcadores || Geen bladwijzers
+1 bookmark || 북마크 1개 || 1 Lesezeichen || 1 marcador || 1 bladwijzer
+{0} bookmarks || 북마크 {0}개 || {0} Lesezeichen || {0} marcadores || {0} bladwijzers
+Done || 완료 || Fertig || Listo || Klaar
+PLAYBACK || 재생 || WIEDERGABE || REPRODUCCIÓN || AFSPELEN
+Skip buttons || 건너뛰기 버튼 || Sprungtasten || Botones de salto || Spoelknoppen
+{0}s || {0}초 || {0} s || {0} s || {0} s
+LIBRARY || 보관함 || MEDIATHEK || BIBLIOTECA || BIBLIOTHEEK
+Pause || 일시정지 || Pause || Pausa || Pauzeren
+Saving backup… || 백업 저장 중… || Backup wird gespeichert … || Guardando copia de seguridad… || Back-up opslaan…
+Backup saved || 백업을 저장했습니다 || Backup gespeichert || Copia de seguridad guardada || Back-up opgeslagen
+Couldn't save the backup || 백업을 저장할 수 없습니다 || Backup konnte nicht gespeichert werden || No se pudo guardar la copia de seguridad || Back-up kon niet worden opgeslagen
+Restoring… || 복원 중… || Wird wiederhergestellt … || Restaurando… || Herstellen…
+Backup restored || 백업을 복원했습니다 || Backup wiederhergestellt || Copia de seguridad restaurada || Back-up hersteld
+Couldn't restore that backup || 이 백업을 복원할 수 없습니다 || Dieses Backup konnte nicht wiederhergestellt werden || No se pudo restaurar esa copia de seguridad || Deze back-up kon niet worden hersteld
+Save a backup file || 백업 파일 저장 || Backup-Datei speichern || Guardar archivo de copia || Back-upbestand opslaan
+Restore a backup file || 백업 파일 복원 || Backup-Datei wiederherstellen || Restaurar archivo de copia || Back-upbestand herstellen
+Restore this backup? || 이 백업을 복원할까요? || Dieses Backup wiederherstellen? || ¿Restaurar esta copia de seguridad? || Deze back-up herstellen?
+Restore || 복원 || Wiederherstellen || Restaurar || Herstellen
+{0} of {1} || {0}/{1} || {0} von {1} || {0} de {1} || {0} van {1}
+BACKUP || 백업 || BACKUP || COPIA DE SEGURIDAD || BACK-UP
+Buy me a coffee || 커피 한 잔 사 주기 || Spendier mir einen Kaffee || Invítame a un café || Trakteer me op koffie
+Use this color || 이 색상 사용 || Diese Farbe verwenden || Usar este color || Deze kleur gebruiken
+Custom color || 사용자 지정 색상 || Eigene Farbe || Color personalizado || Eigen kleur
+Adaptive tab bar || 적응형 탭 막대 || Adaptive Tab-Leiste || Barra de pestañas adaptable || Adaptieve tabbalk
+Original || 오리지널 || Original || Original || Origineel
+Sea Glass || 씨글라스 || Meerglas || Vidrio marino || Zeeglas
+More || 더보기 || Mehr || Más || Meer
+History || 기록 || Verlauf || Historial || Geschiedenis
+Earlier || 이전 || Früher || Antes || Eerder
+{0} left || {0} 남음 || noch {0} || quedan {0} || nog {0}
+Glass || 글라스 || Glas || Cristal || Glas
+Frosted || 프로스티드 || Matt || Esmerilado || Mat
+Liquid || 리퀴드 || Liquid || Líquido || Liquid
+App icon || 앱 아이콘 || App-Symbol || Icono de la app || App-icoon
+Midnight || 미드나잇 || Mitternacht || Medianoche || Middernacht
+Paper || 페이퍼 || Papier || Papel || Papier
+Pebble || 조약돌 || Kiesel || Guijarro || Kiezel
+Shore || 해변 || Ufer || Orilla || Kust
+Tide || 물결 || Gezeiten || Marea || Getij
+Lagoon || 라군 || Lagune || Laguna || Lagune
+Rose || 로즈 || Rosé || Rosa || Roze
+Amber || 앰버 || Bernstein || Ámbar || Amber
+Mint || 민트 || Minze || Menta || Munt
+Prism || 프리즘 || Prisma || Prisma || Prisma
+Clear Glass || 클리어 글라스 || Klarglas || Vidrio claro || Helder glas
+Moved to {0} || {0}(으)로 이동했습니다 || In {0} verschoben || Movido a {0} || Verplaatst naar {0}
+Removed from {0} || {0}에서 뺐습니다 || Aus {0} entfernt || Quitado de {0} || Uit {0} gehaald
+Create || 만들기 || Erstellen || Crear || Maken
+Rename || 이름 변경 || Umbenennen || Cambiar nombre || Naam wijzigen
+Save || 저장 || Sichern || Guardar || Bewaren
+Ungroup || 폴더 해제 || Auflösen || Desagrupar || Groepering opheffen
+Ungrouped {0} || {0} 폴더를 해제했습니다 || {0} aufgelöst || {0} desagrupada || {0} opgeheven
+Grid size || 격자 크기 || Rastergröße || Tamaño de la cuadrícula || Rastergrootte
+Large || 크게 || Groß || Grande || Groot
+Small || 작게 || Klein || Pequeño || Klein
+No matches || 일치하는 항목 없음 || Keine Treffer || Sin resultados || Geen resultaten
+Search your history || 기록 검색 || Verlauf durchsuchen || Buscar en tu historial || Geschiedenis doorzoeken
+This week || 이번 주 || Diese Woche || Esta semana || Deze week
+a day, on average || 하루 평균 || pro Tag im Schnitt || al día, de media || per dag, gemiddeld
+saved by speed and Skip silence || 속도와 무음 건너뛰기로 절약 || gespart durch Tempo und Stille überspringen || ahorrado con velocidad y Omitir silencios || bespaard met snelheid en Stiltes overslaan
+most played || 가장 많이 들음 || am meisten gehört || lo más escuchado || meest beluisterd
+Choose cover || 커버 선택 || Cover auswählen || Elegir portada || Omslag kiezen
+Remove cover || 커버 제거 || Cover entfernen || Quitar portada || Omslag verwijderen
+Cover set || 커버를 설정했습니다 || Cover festgelegt || Portada lista || Omslag ingesteld
+Couldn't use that picture || 이 사진은 사용할 수 없습니다 || Dieses Bild geht nicht || No se pudo usar esa imagen || Die afbeelding werkt niet
+
+# GlassBook 1.0
+Listen Now || 지금 듣기 || Jetzt hören || Escuchar ahora || Nu luisteren
+Continue listening || 이어 듣기 || Weiterhören || Seguir escuchando || Verder luisteren
+Recently added || 최근 추가 || Zuletzt hinzugefügt || Añadidos recientemente || Recent toegevoegd
+Audiobooks || 오디오북 || Hörbücher || Audiolibros || Luisterboeken
+No books yet || 아직 책이 없습니다 || Noch keine Bücher || Aún no hay libros || Nog geen boeken
+Add books || 책 추가 || Bücher hinzufügen || Añadir libros || Boeken toevoegen
+Add a folder || 폴더 추가 || Ordner hinzufügen || Añadir una carpeta || Map toevoegen
+Books, authors, narrators || 책, 저자, 낭독자 || Bücher, Autoren, Sprecher || Libros, autores, narradores || Boeken, auteurs, vertellers
+1 book || 책 1권 || 1 Buch || 1 libro || 1 boek
+{0} books || 책 {0}권 || {0} Bücher || {0} libros || {0} boeken
+{0} books added || 책 {0}권 추가됨 || {0} Bücher hinzugefügt || {0} libros añadidos || {0} boeken toegevoegd
+1 file || 파일 1개 || 1 Datei || 1 archivo || 1 bestand
+{0} files || 파일 {0}개 || {0} Dateien || {0} archivos || {0} bestanden
+One book in {0} parts || 책 한 권 ({0}개 파트) || Ein Buch in {0} Teilen || Un libro en {0} partes || Eén boek in {0} delen
+{0} separate books || 각각 다른 책 {0}권 || {0} einzelne Bücher || {0} libros separados || {0} losse boeken
+{0} chapters || 챕터 {0}개 || {0} Kapitel || {0} capítulos || {0} hoofdstukken
+Import || 가져오기 || Importieren || Importar || Importeren
+Reading tags || 태그 읽는 중 || Tags werden gelesen || Leyendo etiquetas || Tags lezen
+Reading {0} of {1} || {1}개 중 {0}개 읽는 중 || {0} von {1} wird gelesen || Leyendo {0} de {1} || {0} van {1} lezen
+Nothing new in that folder || 그 폴더에 새 책이 없습니다 || In diesem Ordner ist nichts Neues || No hay nada nuevo en esa carpeta || Niets nieuws in die map
+FOLDERS || 폴더 || ORDNER || CARPETAS || MAPPEN
+YOUR FOLDERS || 내 폴더 || DEINE ORDNER || TUS CARPETAS || JOUW MAPPEN
+Check for new books || 새 책 확인 || Nach neuen Büchern suchen || Buscar libros nuevos || Zoeken naar nieuwe boeken
+Checking folders || 폴더 확인 중 || Ordner werden geprüft || Revisando carpetas || Mappen controleren
+Up to date || 최신 상태 || Auf dem neuesten Stand || Al día || Bijgewerkt
+Stop watching || 확인 중지 || Nicht mehr beobachten || Dejar de vigilar || Niet meer volgen
+Remove from library || 보관함에서 삭제 || Aus der Mediathek entfernen || Quitar de la biblioteca || Verwijderen uit bibliotheek
+Library order || 보관함 정렬 || Reihenfolge der Mediathek || Orden de la biblioteca || Volgorde bibliotheek
+All || 전체 || Alle || Todos || Alles
+Title || 제목 || Titel || Título || Titel
+Author || 저자 || Autor || Autor || Auteur
+Genre || 장르 || Genre || Género || Genre
+In progress || 듣는 중 || Angefangen || En curso || Bezig
+No genre || 장르 없음 || Kein Genre || Sin género || Geen genre
+Unknown author || 저자 미상 || Unbekannter Autor || Autor desconocido || Onbekende auteur
+Finished || 다 들음 || Fertig gehört || Terminado || Uitgeluisterd
+Play {0} || {0} 재생 || {0} abspielen || Reproducir {0} || {0} afspelen
+Resume {0} || {0} 이어 듣기 || {0} fortsetzen || Reanudar {0} || {0} hervatten
+Open player || 플레이어 열기 || Player öffnen || Abrir reproductor || Speler openen
+Chapter {0} of {1} || 챕터 {0}/{1} || Kapitel {0} von {1} || Capítulo {0} de {1} || Hoofdstuk {0} van {1}
+Next chapter || 다음 챕터 || Nächstes Kapitel || Capítulo siguiente || Volgend hoofdstuk
+Previous chapter || 이전 챕터 || Vorheriges Kapitel || Capítulo anterior || Vorig hoofdstuk
+This chapter || 이 챕터 || Dieses Kapitel || Este capítulo || Dit hoofdstuk
+Whole book || 책 전체 || Ganzes Buch || Libro completo || Hele boek
+End of chapter || 챕터 끝 || Kapitelende || Final del capítulo || Einde van hoofdstuk
+No chapters || 챕터 없음 || Keine Kapitel || Sin capítulos || Geen hoofdstukken
+Details || 상세 정보 || Details || Detalles || Details
+Read by {0} || 낭독 {0} || Gelesen von {0} || Narrado por {0} || Voorgelezen door {0}
+read by {0} || 낭독 {0} || gelesen von {0} || narrado por {0} || voorgelezen door {0}
+Add bookmark || 북마크 추가 || Lesezeichen setzen || Añadir marcador || Bladwijzer toevoegen
+Bookmark added || 북마크 추가됨 || Lesezeichen gesetzt || Marcador añadido || Bladwijzer toegevoegd
+Delete bookmark || 북마크 삭제 || Lesezeichen löschen || Eliminar marcador || Bladwijzer verwijderen
+Play from here || 여기서부터 재생 || Ab hier abspielen || Reproducir desde aquí || Vanaf hier afspelen
+Match online || 온라인에서 찾기 || Online abgleichen || Buscar en línea || Online zoeken
+Matched || 정보 업데이트됨 || Abgeglichen || Encontrado || Gevonden
+Less || 접기 || Weniger || Menos || Minder
+Want to Listen || 듣고 싶은 책 || Möchte ich hören || Quiero escuchar || Wil ik horen
+On Want to Listen || 듣고 싶은 책에 있음 || In „Möchte ich hören“ || En Quiero escuchar || Op Wil ik horen
+Add to Want to Listen || 듣고 싶은 책에 추가 || Zu „Möchte ich hören“ hinzufügen || Añadir a Quiero escuchar || Toevoegen aan Wil ik horen
+Added to Want to Listen || 듣고 싶은 책에 추가됨 || Zu „Möchte ich hören“ hinzugefügt || Añadido a Quiero escuchar || Toegevoegd aan Wil ik horen
+Remove from Want to Listen || 듣고 싶은 책에서 삭제 || Aus „Möchte ich hören“ entfernen || Quitar de Quiero escuchar || Verwijderen uit Wil ik horen
+Removed from Want to Listen || 듣고 싶은 책에서 삭제됨 || Aus „Möchte ich hören“ entfernt || Quitado de Quiero escuchar || Verwijderd uit Wil ik horen
+Nothing saved yet || 아직 저장한 책이 없습니다 || Noch nichts gespeichert || Aún no has guardado nada || Nog niets bewaard
+Hidden from Discover || 둘러보기에서 숨김 || In „Entdecken“ ausgeblendet || Oculto en Descubrir || Verborgen in Ontdekken
+Show {0} again || {0} 다시 표시 || {0} wieder anzeigen || Volver a mostrar {0} || {0} weer tonen
+Best sellers || 베스트셀러 || Bestseller || Más vendidos || Bestsellers
+Because you're listening to || 지금 듣는 책을 바탕으로 || Weil du gerade hörst || Porque estás escuchando || Omdat je luistert naar
+More from {0} || {0}의 다른 책 || Mehr von {0} || Más de {0} || Meer van {0}
+Popular in {0} || {0} 인기 도서 || Beliebt in {0} || Populares en {0} || Populair in {0}
+Trending with readers || 독자들 사이에서 인기 || Gerade beliebt || Tendencia entre lectores || Populair bij lezers
+Listeners also enjoyed || 다른 청취자들이 좋아한 책 || Hörern gefiel auch || A otros oyentes también les gustó || Luisteraars vonden ook leuk
+New picks || 새 추천 || Neue Vorschläge || Nuevas sugerencias || Nieuwe tips
+You're offline || 오프라인 상태입니다 || Du bist offline || Estás sin conexión || Je bent offline
+In library || 보관함에 있음 || In der Mediathek || En la biblioteca || In bibliotheek
+Not on Audible || Audible에 없음 || Nicht bei Audible || No está en Audible || Niet op Audible
+Sample || 미리 듣기 || Hörprobe || Muestra || Fragment
+Play sample || 미리 듣기 재생 || Hörprobe abspielen || Reproducir muestra || Fragment afspelen
+Pause sample || 미리 듣기 일시정지 || Hörprobe pausieren || Pausar muestra || Fragment pauzeren
+No sample || 미리 듣기 없음 || Keine Hörprobe || Sin muestra || Geen fragment
+Move to collection || 컬렉션으로 이동 || In Sammlung verschieben || Mover a colección || Naar collectie verplaatsen
+No collection || 컬렉션 없음 || Keine Sammlung || Sin colección || Geen collectie
+New collection || 새 컬렉션 || Neue Sammlung || Nueva colección || Nieuwe collectie
+Rename collection || 컬렉션 이름 변경 || Sammlung umbenennen || Cambiar nombre de la colección || Collectie hernoemen
+Collection name || 컬렉션 이름 || Name der Sammlung || Nombre de la colección || Naam van collectie
+Collection options || 컬렉션 옵션 || Sammlungsoptionen || Opciones de la colección || Collectie-opties
+{0} BOOKS · {1} BOOKMARKS || 책 {0}권 · 북마크 {1}개 || {0} BÜCHER · {1} LESEZEICHEN || {0} LIBROS · {1} MARCADORES || {0} BOEKEN · {1} BLADWIJZERS
+That file isn't a GlassBook backup || GlassBook 백업 파일이 아닙니다 || Diese Datei ist kein GlassBook-Backup || Ese archivo no es una copia de GlassBook || Dat bestand is geen GlassBook-back-up
+Backup restored · 1 book picks up its place once it's added || 백업 복원됨 · 책 1권은 추가하면 듣던 곳부터 이어집니다 || Backup wiederhergestellt · 1 Buch macht dort weiter, sobald es hinzugefügt ist || Copia restaurada · 1 libro seguirá donde estaba cuando lo añadas || Back-up hersteld · 1 boek gaat verder waar het was zodra het is toegevoegd
+Backup restored · {0} books pick up their place once they're added || 백업 복원됨 · 책 {0}권은 추가하면 듣던 곳부터 이어집니다 || Backup wiederhergestellt · {0} Bücher machen dort weiter, sobald sie hinzugefügt sind || Copia restaurada · {0} libros seguirán donde estaban cuando los añadas || Back-up hersteld · {0} boeken gaan verder waar ze waren zodra ze zijn toegevoegd
+GlassBook {0} is out || GlassBook {0} 출시 || GlassBook {0} ist da || Ya está aquí GlassBook {0} || GlassBook {0} is uit
+Android needs your OK for GlassBook to install its own updates. It asks once, so switch it on and come back. || GlassBook이 직접 업데이트를 설치하려면 Android의 허용이 필요합니다. 한 번만 물어보니 켜고 돌아오세요. || Android braucht deine Zustimmung, damit GlassBook seine Updates selbst installieren darf. Das kommt nur einmal: einschalten und zurückkommen. || Android necesita tu permiso para que GlassBook instale sus propias actualizaciones. Solo lo pide una vez: actívalo y vuelve. || Android heeft je toestemming nodig zodat GlassBook zijn eigen updates mag installeren. Dit wordt maar één keer gevraagd: zet het aan en kom terug.
+Not interested || 관심 없음 || Kein Interesse || No me interesa || Niet geïnteresseerd
+Mark as finished || 다 들음으로 표시 || Als fertig gehört markieren || Marcar como terminado || Markeren als uitgeluisterd
+Marked as finished || 다 들음으로 표시됨 || Als fertig gehört markiert || Marcado como terminado || Gemarkeerd als uitgeluisterd
+Remove from Continue Listening || 이어 듣기에서 삭제 || Aus „Weiterhören“ entfernen || Quitar de Seguir escuchando || Verwijderen uit Verder luisteren
+Removed from Continue Listening || 이어 듣기에서 삭제됨 || Aus „Weiterhören“ entfernt || Quitado de Seguir escuchando || Verwijderd uit Verder luisteren
+Find details online || 온라인에서 정보 찾기 || Details online suchen || Buscar detalles en línea || Details online zoeken
+See all || 모두 보기 || Alle anzeigen || Ver todo || Alles bekijken
+Nothing in progress || 듣고 있는 책 없음 || Nichts angefangen || Nada en curso || Niets bezig
+min || 분 || Min. || min || min
+Goal reached || 목표 달성 || Ziel erreicht || Objetivo cumplido || Doel bereikt
+No streak yet || 아직 연속 기록 없음 || Noch keine Serie || Aún sin racha || Nog geen reeks
+1 day in a row || 1일 연속 || 1 Tag in Folge || 1 día seguido || 1 dag op rij
+{0} days in a row || {0}일 연속 || {0} Tage in Folge || {0} días seguidos || {0} dagen op rij
+Daily goal || 하루 목표 || Tagesziel || Objetivo diario || Dagdoel
+Longest streak: {0} days || 최장 연속 기록: {0}일 || Längste Serie: {0} Tage || Racha más larga: {0} días || Langste reeks: {0} dagen
+{0}h {1}m || {0}시간 {1}분 || {0} Std. {1} Min. || {0} h {1} min || {0} u {1} min
+{0} min || {0}분 || {0} Min. || {0} min || {0} min
+Match new books online || 새 책 정보 온라인에서 찾기 || Neue Bücher online abgleichen || Buscar datos de libros nuevos || Nieuwe boeken online opzoeken
+
+# 1.3: Google sign-in and Drive (most from GlassCast), downloads, the goal's days
+Sign in with Google || Google로 로그인 || Mit Google anmelden || Iniciar sesión con Google || Inloggen met Google
+Sign in again to keep syncing || 계속 동기화하려면 다시 로그인하세요 || Erneut anmelden, um weiter zu synchronisieren || Vuelve a iniciar sesión para seguir sincronizando || Log opnieuw in om te blijven synchroniseren
+Syncing… || 동기화 중… || Wird synchronisiert … || Sincronizando… || Synchroniseren…
+Synced {0} || {0} 동기화됨 || Synchronisiert {0} || Sincronizado {0} || Gesynchroniseerd {0}
+Sync now || 지금 동기화 || Jetzt synchronisieren || Sincronizar ahora || Nu synchroniseren
+Sign out || 로그아웃 || Abmelden || Cerrar sesión || Afmelden
+Couldn't sign in with Google || Google로 로그인할 수 없습니다 || Anmeldung mit Google fehlgeschlagen || No se pudo iniciar sesión con Google || Inloggen met Google mislukt
+Couldn't sign in with Google (code {0}) || Google로 로그인할 수 없습니다 (코드 {0}) || Anmeldung mit Google fehlgeschlagen (Code {0}) || No se pudo iniciar sesión con Google (código {0}) || Inloggen met Google mislukt (code {0})
+Google sign-in isn't set up for this build (code 10) || 이 빌드에는 Google 로그인이 설정되지 않았습니다 (코드 10) || Google-Anmeldung ist für diesen Build nicht eingerichtet (Code 10) || El inicio de sesión con Google no está configurado en esta versión (código 10) || Inloggen met Google is niet ingesteld voor deze build (code 10)
+Canceled || 취소됨 || Abgebrochen || Cancelado || Geannuleerd
+No connection || 연결 없음 || Keine Verbindung || Sin conexión || Geen verbinding
+Couldn't sync || 동기화할 수 없습니다 || Synchronisierung fehlgeschlagen || No se pudo sincronizar || Synchroniseren mislukt
+Download || 다운로드 || Laden || Descargar || Downloaden
+Downloading || 다운로드 중 || Wird geladen || Descargando || Downloaden
+Remove download || 다운로드 삭제 || Download entfernen || Eliminar descarga || Download verwijderen
+Download removed || 다운로드 삭제됨 || Download entfernt || Descarga eliminada || Download verwijderd
+Wi-Fi only || Wi-Fi에서만 || Nur im WLAN || Solo con Wi-Fi || Alleen via wifi
+Google Drive || Google Drive || Google Drive || Google Drive || Google Drive
+GOOGLE DRIVE || GOOGLE DRIVE || GOOGLE DRIVE || GOOGLE DRIVE || GOOGLE DRIVE
+Downloading from Drive || Drive에서 다운로드 중 || Wird aus Drive geladen || Descargando de Drive || Downloaden uit Drive
+Uploading to Drive || Drive에 업로드 중 || Wird in Drive hochgeladen || Subiendo a Drive || Uploaden naar Drive
+Couldn't upload {0} || {0} 업로드 실패 || {0} konnte nicht hochgeladen werden || No se pudo subir {0} || {0} uploaden mislukt
+{0}% downloaded || {0}% 다운로드됨 || {0} % geladen || {0} % descargado || {0}% gedownload
+Couldn't delete it from Drive || Drive에서 삭제하지 못했습니다 || Konnte nicht aus Drive gelöscht werden || No se pudo eliminar de Drive || Verwijderen uit Drive mislukt
+Keep books in Drive || Drive에 책 보관 || Bücher in Drive behalten || Guardar libros en Drive || Boeken in Drive bewaren
+Uploading {0} || {0} 업로드 중 || {0} wird hochgeladen || Subiendo {0} || {0} uploaden
+1 book to upload || 업로드할 책 1권 || 1 Buch zum Hochladen || 1 libro por subir || 1 boek te uploaden
+{0} books to upload || 업로드할 책 {0}권 || {0} Bücher zum Hochladen || {0} libros por subir || {0} boeken te uploaden
+All your books are in Drive || 모든 책이 Drive에 있습니다 || Alle deine Bücher sind in Drive || Todos tus libros están en Drive || Al je boeken staan in Drive
+{0} more || {0}개 더 || {0} weitere || {0} más || nog {0}
+In Google Drive || Google Drive에 있음 || In Google Drive || En Google Drive || In Google Drive
+Remove and delete from Drive || 삭제하고 Drive에서도 지우기 || Entfernen und aus Drive löschen || Quitar y eliminar de Drive || Verwijderen, ook uit Drive
+{0}, goal reached || {0}, 목표 달성 || {0}, Ziel erreicht || {0}, objetivo cumplido || {0}, doel bereikt
+
+# 1.3: the welcome
+Skip || 건너뛰기 || Überspringen || Omitir || Overslaan
+Get started || 시작하기 || Los geht's || Empezar || Aan de slag
+Continue || 계속 || Weiter || Continuar || Doorgaan
+Start listening || 듣기 시작 || Jetzt hören || Empezar a escuchar || Beginnen met luisteren
+An audiobook player for the books you have. || 가지고 있는 책을 위한 오디오북 플레이어. || Ein Hörbuch-Player für die Bücher, die du hast. || Un reproductor de audiolibros para los libros que tienes. || Een luisterboekspeler voor de boeken die je hebt.
+Your books || 내 책 || Deine Bücher || Tus libros || Je boeken
+Choose a folder || 폴더 선택 || Ordner wählen || Elige una carpeta || Kies een map
+Every audiobook in it comes in, with its chapters. || 폴더 안의 모든 오디오북이 챕터와 함께 들어옵니다. || Jedes Hörbuch darin kommt dazu, mit seinen Kapiteln. || Entra cada audiolibro que contiene, con sus capítulos. || Elk luisterboek erin komt binnen, met zijn hoofdstukken.
+Covers found for you || 표지는 자동으로 || Cover werden gefunden || Portadas encontradas por ti || Covers worden voor je gevonden
+From Audible's catalog, when it's plainly the same book. || 같은 책이 확실할 때 Audible 카탈로그에서 가져옵니다. || Aus dem Audible-Katalog, wenn es eindeutig dasselbe Buch ist. || Del catálogo de Audible, cuando es claramente el mismo libro. || Uit de catalogus van Audible, als het duidelijk hetzelfde boek is.
+Your place, kept || 듣던 위치 그대로 || Deine Stelle bleibt || Tu punto, guardado || Je plek, bewaard
+To the second, in every book, with bookmarks. || 모든 책에서 초 단위로, 북마크와 함께. || Auf die Sekunde, in jedem Buch, mit Lesezeichen. || Al segundo, en cada libro, con marcadores. || Tot op de seconde, in elk boek, met bladwijzers.
+NEW IN 1.3 || 1.3의 새 기능 || NEU IN 1.3 || NUEVO EN 1.3 || NIEUW IN 1.3
+Sync with Google || Google로 동기화 || Mit Google synchronisieren || Sincronizar con Google || Synchroniseren met Google
+Free, with no ads || 무료, 광고 없음 || Kostenlos, ohne Werbung || Gratis, sin anuncios || Gratis, zonder advertenties
+GlassBook is made by one person. If you enjoy it, you can support it with a coffee. || GlassBook은 한 사람이 만듭니다. 마음에 드신다면 커피 한 잔으로 응원해 주세요. || GlassBook macht eine einzelne Person. Wenn es dir gefällt, kannst du es mit einem Kaffee unterstützen. || GlassBook lo hace una sola persona. Si te gusta, puedes apoyarlo con un café. || GlassBook wordt gemaakt door één persoon. Vind je het fijn, dan kun je het steunen met een koffie.
+Your library on every phone || 모든 휴대폰에 내 서재 || Deine Bibliothek auf jedem Handy || Tu biblioteca en cada teléfono || Je bibliotheek op elke telefoon
+Where you are, bookmarks, collections and Want to Listen. || 듣던 위치, 북마크, 컬렉션, 듣고 싶은 책까지. || Deine Stelle, Lesezeichen, Sammlungen und Möchte ich hören. || Dónde vas, marcadores, colecciones y Quiero escuchar. || Waar je bent, bladwijzers, collecties en Wil ik horen.
+Your books in your Drive, if you like || 원하면 내 Drive에 책 보관 || Deine Bücher in deinem Drive, wenn du willst || Tus libros en tu Drive, si quieres || Je boeken in je Drive, als je wilt
+In a GlassBook folder. Another phone plays them while they download. || GlassBook 폴더에 담깁니다. 다른 휴대폰에서는 받는 동안 바로 재생됩니다. || In einem GlassBook-Ordner. Ein anderes Handy spielt sie ab, während sie laden. || En una carpeta GlassBook. Otro teléfono los reproduce mientras se descargan. || In een GlassBook-map. Een andere telefoon speelt ze af terwijl ze downloaden.
+Only in your account || 내 계정에만 || Nur in deinem Konto || Solo en tu cuenta || Alleen in je account
+There's no GlassBook server. It only sees what it puts in your Drive. || GlassBook 서버는 없습니다. Drive에서는 GlassBook이 만든 파일만 봅니다. || Es gibt keinen GlassBook-Server. Es sieht nur, was es selbst in dein Drive legt. || No hay servidor de GlassBook. Solo ve lo que pone en tu Drive. || Er is geen GlassBook-server. Het ziet alleen wat het zelf in je Drive zet.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bare host theme. All real color lives in Compose (ui/theme/Theme.kt).
+         The window background is the light ground, so nothing flashes before
+         the first Compose frame. -->
+    <style name="Theme.GlassBook" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

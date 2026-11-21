@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#F2822F</color>
+
+    <!-- These must equal the in-app grounds exactly. A window background even
+         slightly off the ground flashes on every cold start. -->
+    <color name="ground_light">#FAFAFA</color>
+    <color name="ground_dark">#17171B</color>
+</resources>
