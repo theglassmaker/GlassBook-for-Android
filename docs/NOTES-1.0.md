@@ -78,8 +78,8 @@ The update sheet still said GlassCast. It says GlassBook now.
 The repo gets a public README, the GPL v3 license (the same as GlassCast's,
 change it if you'd rather have another), the license files for the fonts and
 the two glass libraries, and the crash report issue template. The Obtainium
-button and the website links point at anixitea/GlassBook-for-Android and
-anixitea.github.io/glassbook.
+button and the website links point at theglassmaker/GlassBook-for-Android and
+theglassmaker.github.io/glassbook.
 
 ## Release notes
 
