@@ -219,6 +219,10 @@ Adobe (see NOTO-SERIF-KR-OFL.txt). Its glass is adapted from the
 [Sea Glass](https://github.com/mttmcknn/sea-glass) library for Compose, used
 under the Apache License 2.0 (see SEA-GLASS-LICENSE.txt).
 
+The Material Glass look started from [Rikin Marfatia](https://x.com/heyrikin)'s
+[Material Glass](https://github.com/Rahkeen/MaterialGlass), his blend of
+Material 3 Expressive and glass. GlassBook has its own code for it.
+
 Most of the Material Glass look's symbols are
 [Material Symbols](https://github.com/google/material-design-icons) by Google,
 used under the Apache License 2.0 (see MATERIAL-SYMBOLS-LICENSE.txt). The way
