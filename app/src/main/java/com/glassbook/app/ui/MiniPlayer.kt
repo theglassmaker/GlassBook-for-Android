@@ -1,5 +1,7 @@
 package com.glassbook.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import com.glassbook.app.ui.liquid.tonePiece
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,12 +33,7 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.runtime.getValue
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -54,23 +51,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.glassbook.app.data.Book
 import com.glassbook.app.data.chapterAt
-import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.launch
 
 /**
- * The now-playing chrome, as one element that changes shape — Cider's move.
+ * The now-playing chrome, as one element that changes shape.
  *
  * Scrolling down, the card shrinks toward its right end until only the cover
  * is left, then drops into the space beside the tab bar and becomes the
@@ -102,17 +104,23 @@ fun MiniPlayer(
     barBounds: () -> Rect?,
     onPlayPause: () -> Unit,
     onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The progress line as a wave (Settings › Player, 2.3). */
+    waveLine: Boolean = true,
+    /** Waiting for the audio: the wave snakes along the line until it's here. */
+    loading: Boolean = false,
+    /** False for a picture of one: the player closes back onto the app's own. */
+    home: Boolean = true
 ) {
     val haptics = rememberHaptics()
     val art = book.coverPath
-    val (colors, _) = rememberArtworkPalette(art)
+    val (colors, _) = rememberArtworkColors(art)
 
-    // Cider's card: solid, dark in both themes, in the cover's own hue.
+    // The card: solid, dark in both themes, in the cover's own hue.
     val surface by animateColorAsState(colors.chromeSurface, tween(600), label = "miniSurface")
     val button by animateColorAsState(colors.chromeButton, tween(600), label = "miniButton")
 
-    // The card's own pair. Over a light page, Cider's: the dark surface, with
+    // The card's own pair. Over a light page: the dark surface, with
     // the cover's pale tone on the play button and the progress line. Over a
     // dark page that dark card sank into it, so the card swaps them: a pale
     // card, the dark tone on the button. [pale] says how far it has swapped
@@ -157,6 +165,14 @@ fun MiniPlayer(
     // and 30 times a second (see FrameClock).
     val spin = rememberFrameClock(running = isPlaying && collapsed, fps = 30)
 
+    val titleStyle = if (tokens != null) MaterialTheme.typography.titleSmall.copy(
+        fontFamily = com.glassbook.app.ui.theme.SeaSerif,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+        fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)
+    ) else MaterialTheme.typography.titleSmall
+    // The player comes out of these, and goes back to them (PlayerFlight.kt).
+    fun Modifier.said(tell: (Rect) -> Unit) = if (!home) this else with(MiniHome) { told(tell) }
+
     // The card's text and controls exist only while the card does: invisible
     // buttons above the bar would otherwise swallow taps meant for the page.
     val showContent by remember { derivedStateOf { collapse.value.coerceIn(0f, 1f) < 0.35f } }
@@ -170,6 +186,21 @@ fun MiniPlayer(
             .drawWithContent {
                 val p = collapse.value.coerceIn(0f, 1f)
                 val f = m.frame(p, size.width, barBounds(), selfBounds)
+                // Where the player closes on (see MiniHome).
+                if (home) selfBounds?.let { s ->
+                    MiniHome.card = f.rect.translate(s.topLeft)
+                    MiniHome.art = f.art.translate(s.topLeft)
+                    MiniHome.corner = f.radius
+                    MiniHome.color = cardBg
+                    MiniHome.solid = f.bgAlpha >= 0.999f
+                    MiniHome.tones = null
+                    MiniHome.page = null
+                    MiniHome.ink = cardInk
+                    MiniHome.accent = cardAccent
+                    MiniHome.fill = cardAccent
+                    MiniHome.glyph = cardGlyph
+                    MiniHome.titleSp = titleStyle.fontSize.value
+                }
                 if (tokens != null && pigment != null) {
                     // The card's ground: drawn at the card's resting size and
                     // gone a third of the way into the collapse, so the
@@ -303,26 +334,24 @@ fun MiniPlayer(
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = book.title,
-                        style = if (tokens != null) MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = com.glassbook.app.ui.theme.SeaSerif,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-                            fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)
-                        ) else MaterialTheme.typography.titleSmall,
+                        style = titleStyle,
                         color = cardInk,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.said { MiniHome.title = it }
                     )
                     Text(
                         text = chapter?.title ?: book.author,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (tokens != null) tokens.muted else cardInk.copy(alpha = 0.70f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.said { MiniHome.show = it }
                     )
                     Spacer(Modifier.height(5.dp))
                     WavySlider(
                         progress = progress,
-                        playing = isPlaying,
+                        playing = isPlaying && waveLine,
                         color = cardAccent,
                         enabled = false,
                         height = 8.dp,
@@ -330,12 +359,14 @@ fun MiniPlayer(
                         wavelength = 18.dp,
                         strokeWidth = 2.6.dp,
                         showThumb = false,
+                        loading = loading,
                         frameRate = 30,
-                        voice = { com.glassbook.app.player.VoiceLevel.current() }
+                        voice = { com.glassbook.app.player.VoiceLevel.current() },
+                        modifier = Modifier.said { MiniHome.line = it }
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                if (tokens != null && pigment != null) {
+                Box(Modifier.said { MiniHome.play = it }) { if (tokens != null && pigment != null) {
                     SeaPlayPebble(
                         isPlaying = isPlaying,
                         pigment = pigment,
@@ -357,7 +388,7 @@ fun MiniPlayer(
                             onPlayPause()
                         }
                     )
-                }
+                } }
             }
         }
 
@@ -386,7 +417,14 @@ fun MiniPlayer(
                 }
                 .drawWithContent {
                     val b = m.bubblePhase(collapse.value.coerceIn(0f, 1f))
+                    if (!home) {
+                        seaClip.reset()
+                        seaClip.addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(m.artCorner)))
+                        clipPath(seaClip) { this@drawWithContent.drawContent() }
+                        return@drawWithContent
+                    }
                     MiniArtShape.sea = tokens != null
+                    MiniArtShape.seven = false
                     if (tokens != null) {
                         // Sea Glass: one outline all the way, a rounded
                         // square on the card becoming the pebble as it
@@ -424,7 +462,7 @@ fun MiniPlayer(
                 }
         ) {
             Artwork(
-                path = art,
+                url = art,
                 sizeDp = 48.dp,
                 corner = 0.dp,
                 modifier = Modifier.sharedArtwork(MiniArtKey, LocalPlayerScope.current, clip = FlightClip)
@@ -502,7 +540,7 @@ private class MorphMetrics(density: androidx.compose.ui.unit.Density) {
  * full player's, so the two read as one control at two sizes.
  */
 @Composable
-private fun MiniPlayButton(
+internal fun MiniPlayButton(
     isPlaying: Boolean,
     fill: androidx.compose.ui.graphics.Color,
     tint: androidx.compose.ui.graphics.Color,
@@ -516,8 +554,9 @@ private fun MiniPlayButton(
     Box(
         Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(corner))
-            .background(fill)
+            .then(if (com.glassbook.app.ui.liquid.LocalLiquid.current != null) Modifier.tonePiece(fill, corner.coerceAtLeast(0.dp), light = 0.6f) else Modifier)
+            .clip(RoundedCornerShape(corner.coerceAtLeast(0.dp)))
+            .then(if (com.glassbook.app.ui.liquid.LocalLiquid.current != null) Modifier else Modifier.background(fill))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -588,24 +627,42 @@ internal class SteadyPlaying(initial: Boolean) {
     var value by mutableStateOf(initial)
         internal set
     internal var pressedAt = 0L
+    internal var presses by androidx.compose.runtime.mutableIntStateOf(0)
 
     /** The button was pressed: show the other state now. */
     fun pressed() {
         pressedAt = android.os.SystemClock.uptimeMillis()
         value = !value
+        presses++
     }
 }
 
+/**
+ * [loading], when given: whether the player is still loading what was asked
+ * for. Then a press the player never answers (nothing to play, an error)
+ * shows what's really happening after a moment, instead of staying on the
+ * state the press showed (1.4, GlassCast's).
+ */
 @Composable
-internal fun rememberSteadyPlaying(isPlaying: Boolean): SteadyPlaying {
+internal fun rememberSteadyPlaying(isPlaying: Boolean, loading: Boolean? = null): SteadyPlaying {
     val steady = remember { SteadyPlaying(isPlaying) }
-    androidx.compose.runtime.LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying) {
         val justPressed = android.os.SystemClock.uptimeMillis() - steady.pressedAt < 1_500
         if (isPlaying || justPressed) {
             steady.value = isPlaying
         } else {
             kotlinx.coroutines.delay(450)
             steady.value = false
+        }
+    }
+    if (loading != null) {
+        val latest by androidx.compose.runtime.rememberUpdatedState(isPlaying)
+        val stillLoading by androidx.compose.runtime.rememberUpdatedState(loading)
+        LaunchedEffect(steady.presses) {
+            if (steady.presses == 0) return@LaunchedEffect
+            kotlinx.coroutines.delay(1_500)
+            while (stillLoading) kotlinx.coroutines.delay(250)
+            steady.value = latest
         }
     }
     return steady

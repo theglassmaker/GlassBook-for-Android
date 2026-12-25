@@ -41,7 +41,24 @@ class GlassBookApp : Application() {
     val collectionArt: com.glassbook.app.data.CollectionArt by lazy { com.glassbook.app.data.CollectionArt(this) }
 
     /** Listening time by day, for History's week (1.0). */
-    val stats: com.glassbook.app.data.ListenStats by lazy { com.glassbook.app.data.ListenStats(this) }
+    val stats: com.glassbook.app.data.ListenStats by lazy {
+        com.glassbook.app.data.ListenStats(this, object : com.glassbook.app.data.ListenStats.Names {
+            // A book in Drive is its folder there on every device; any other is
+            // known by its file's name, or its title and author.
+            override fun shared(id: String): String = library.get(id)?.let(com.glassbook.app.data.SavedBook::sharedName) ?: id
+            override fun here(shared: String): String =
+                library.books.value.firstOrNull { it.id == shared || com.glassbook.app.data.SavedBook.sharedName(it) == shared }?.id ?: shared
+        })
+    }
+
+    /** The weather, for the background that follows it (1.5). Asks for nothing until that's the one on. */
+    val weather: com.glassbook.app.data.WeatherStore by lazy { com.glassbook.app.data.WeatherStore(this, settings) }
+
+    /** On a TV: it has its own way in (TvActivity), and streams rather than keeps. */
+    val onTv: Boolean by lazy {
+        packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
 
     /** Settings > Backup: the library's places, bookmarks and settings as a file. */
     val backup: com.glassbook.app.data.BackupManager by lazy { com.glassbook.app.data.BackupManager(this) }
@@ -54,6 +71,20 @@ class GlassBookApp : Application() {
 
     /** Books kept in the account's own Drive (1.3). */
     val drive: com.glassbook.app.data.DriveStore by lazy { com.glassbook.app.data.DriveStore(this) }
+
+    /** On a TV: the audiobooks on it, or on a drive in it (1.5). */
+    val deviceBooks: com.glassbook.app.data.DeviceBooks by lazy { com.glassbook.app.data.DeviceBooks(this) }
+
+    /** Transcription keys, encrypted with the Keystore (1.4). Changes go to the account at once. */
+    val secrets: com.glassbook.app.data.SecretStore by lazy {
+        com.glassbook.app.data.SecretStore(this).also { it.onChanged = { account.syncForKeys(changed = true) } }
+    }
+
+    /** Books' transcripts, kept here and in the account's own Drive (1.4). */
+    val transcripts: com.glassbook.app.data.BookTranscripts by lazy { com.glassbook.app.data.BookTranscripts(this) }
+
+    /** Books' covers changed for one of your own (Settings › Covers). */
+    val ownCovers: com.glassbook.app.data.OwnCovers by lazy { com.glassbook.app.data.OwnCovers(this) }
 
     /** Covers by URL (the store's) and pictures in update notes. */
     val images: com.glassbook.app.data.ImageStore by lazy { com.glassbook.app.data.ImageStore(this) }
@@ -87,7 +118,6 @@ class GlassBookApp : Application() {
         player = PlayerConnection(this, library, settings)
         updates = AppUpdater(this)
         wishlist = Wishlist(this)
-        com.glassbook.app.ui.remoteImages = images
 
         // The service reads shake-to-restart off SleepTimer rather than taking
         // a dependency on Settings, so it's mirrored across as it changes.
@@ -95,7 +125,7 @@ class GlassBookApp : Application() {
             settings.shakeToRestart.collect { SleepTimer.setShakeEnabled(it) }
         }
 
-        // The Glass look's finish (Frosted or Liquid) for every piece of
+        // Material Glass's finish (Frosted or Liquid) for every piece of
         // glass: set before the first frame, then kept in step with the
         // setting. (An effect in the activity would read it once and never
         // again.)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
@@ -14,20 +15,23 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import com.glassbook.app.GlassBookApp
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.glassbook.app.GlassBookActivity
+import com.glassbook.app.GlassBookApp
 import com.glassbook.app.data.Book
 import com.glassbook.app.data.chapterAt
 import com.google.common.collect.ImmutableList
@@ -80,8 +84,18 @@ class PlaybackService : MediaLibraryService() {
     private var shakeWindowOpen = false
     private var lastSavedPositionMs = -1L
 
+    /** When a position was last written to the library file (elapsedRealtime; see savePosition). */
+    private var lastWrittenAt = 0L
+
+    /** Back and forward on the system's media controls (1.4). */
+    private val skipButtons = SkipButtons { app.settings.skipSeconds.value }
+
     override fun onCreate() {
         super.onCreate()
+        // Back, play, forward in the notification's own row (see SkipNotifications).
+        // GlassBook's own mark in the status bar and on the notification
+        // (1.4, a GitHub request), not Media3's note.
+        setMediaNotificationProvider(SkipNotifications(this).apply { setSmallIcon(com.glassbook.app.R.drawable.ic_stat_glassbook) })
 
         // The audio pipeline with one addition: a pass-through tap ahead of
         // skip-silence and speed that measures the voice for the wave.
@@ -103,7 +117,28 @@ class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
+        /*
+         * Buffering for a book, mostly heard with the screen off (1.4).
+         * ExoPlayer's default keeps 50 seconds ahead and tops it up as it
+         * plays, so a book streamed from Drive kept the network awake from
+         * one end to the other. Here it fetches up to ten minutes in one go
+         * and lets the radio rest until there's under a minute left, then
+         * does it again. ExoPlayer's own cap for audio (about 13MB) still
+         * bounds the memory it takes, so a high bitrate just holds fewer
+         * minutes. Books on the phone, and ones downloaded from Drive, play
+         * from disk and aren't affected.
+         */
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                60_000,
+                10 * 60_000,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            )
+            .build()
+
         val exo = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -152,7 +187,8 @@ class PlaybackService : MediaLibraryService() {
 
         val activityIntent = PendingIntent.getActivity(
             this, 0,
-            Intent(this, GlassBookActivity::class.java).apply {
+            // A TV's card for what's playing goes to the TV's player, not the phone's pages.
+            Intent(this, if (app.onTv) com.glassbook.app.tv.TvActivity::class.java else GlassBookActivity::class.java).apply {
                 action = GlassBookActivity.OPEN_PLAYER
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
@@ -162,6 +198,12 @@ class PlaybackService : MediaLibraryService() {
         session = MediaLibrarySession.Builder(this, bookPlayer, LibraryCallback())
             .setSessionActivity(activityIntent)
             .build()
+            .also { skipButtons.attach(it) }
+
+        // The buttons say how far they skip, so they follow the setting (1.4).
+        scope.launch {
+            app.settings.skipSeconds.drop(1).collect { skipButtons.refresh() }
+        }
 
         // The car's lists follow the library: a book added, finished or
         // matched online shows up there without reconnecting.
@@ -225,8 +267,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            // The car's speed button shows the speed it's at.
+            skipButtons.refresh()
             val book = currentBook() ?: return
-            if (book.speed != playbackParameters.speed) app.library.saveSpeed(book.id, playbackParameters.speed)
+            // (Next held down plays faster for as long as it's held: not the book's own speed.)
+            if (HeldFast.from == null && book.speed != playbackParameters.speed) app.library.saveSpeed(book.id, playbackParameters.speed)
         }
 
         override fun onPositionDiscontinuity(
@@ -268,7 +313,15 @@ class PlaybackService : MediaLibraryService() {
         val pos = bp.bookPosition()
         if (!force && kotlin.math.abs(pos - lastSavedPositionMs) < POSITION_SAVE_MS) return
         lastSavedPositionMs = pos
-        app.library.savePosition(book.id, pos)
+        // Every save moves the place in memory, so what's on screen follows
+        // it. The library file is rewritten on a pause, a seek, the end, the
+        // app or service going, and otherwise once a minute while it plays
+        // on: rewriting it every five seconds kept the phone busy the whole
+        // time a book played with the screen off (1.4).
+        val now = android.os.SystemClock.elapsedRealtime()
+        val write = force || now - lastWrittenAt >= 60_000L
+        if (write) lastWrittenAt = now
+        app.library.savePosition(book.id, pos, persist = write)
     }
 
     /** The home-screen widget follows the book and play/pause (see NowPlayingWidget). */
@@ -438,6 +491,51 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
+        /**
+         * Back and forward are the session's own buttons (1.4), so every
+         * controller is told it may ask for them, and the notification's
+         * controller is told it has no previous or next, which is what puts
+         * them in those two places.
+         */
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            // A car's media app: previous and next come back as chapters, with
+            // speed beside the skips (SkipButtons).
+            if (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)) {
+                skipButtons.carConnected()
+            }
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(SkipButtons.sessionCommands())
+                .setAvailablePlayerCommands(
+                    if (session.isMediaNotificationController(controller)) {
+                        skipButtons.playerCommands()
+                    } else {
+                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    }
+                )
+                .setCustomLayout(ImmutableList.copyOf(skipButtons.row()))
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            val bp = player ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            when (customCommand.customAction) {
+                SkipButtons.SKIP_BACK.customAction -> bp.seekBack()
+                SkipButtons.SKIP_FORWARD.customAction -> bp.seekForward()
+                // Saved to the book by the player listener, as any speed change is.
+                SkipButtons.SPEED.customAction -> bp.setPlaybackSpeed(SkipButtons.nextSpeed(bp.playbackParameters.speed))
+                else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -569,6 +667,22 @@ class PlaybackService : MediaLibraryService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    /*
+     * The last media browser has gone: the car's media app (Android Auto, or a
+     * car running Android) has disconnected, so its buttons come off the
+     * session (SkipButtons). Returning true asks for onRebind next time one
+     * connects, so this runs again after the next drive; Media3 hands out the
+     * same browser binder either way.
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (intent?.action == android.service.media.MediaBrowserService.SERVICE_INTERFACE) {
+            skipButtons.carGone()
+            super.onUnbind(intent)
+            return true
+        }
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         savePosition(force = true)
         exo?.let { com.glassbook.app.widget.NowPlayingWidget.onPlayer(this, currentBook()?.id, false) }
@@ -579,6 +693,7 @@ class PlaybackService : MediaLibraryService() {
         SleepTimer.cancel()
         shakeDetector?.stop()
         shakeDetector = null
+        skipButtons.detach()
         session?.release()
         session = null
         exo?.removeListener(listener)

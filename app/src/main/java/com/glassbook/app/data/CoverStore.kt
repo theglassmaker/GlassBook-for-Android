@@ -55,50 +55,15 @@ class CoverStore(context: Context) {
         file.absolutePath
     }.getOrNull()
 
-    /**
-     * A cover from your photos (1.2): turned upright, cut to the middle
-     * square, at most 1200px, as JPEG. Read at a reduced size first, so a
-     * 50MP photo never lands in memory whole. Returns the new path.
-     */
-    fun saveFromPhoto(context: Context, bookId: String, source: android.net.Uri): String? = runCatching {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PHOTO_PX) sample *= 2
-        val decoded = resolver.openInputStream(source)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: return null
-        val degrees = runCatching {
-            resolver.openInputStream(source)?.use { stream ->
-                when (android.media.ExifInterface(stream).getAttributeInt(
-                    android.media.ExifInterface.TAG_ORIENTATION,
-                    android.media.ExifInterface.ORIENTATION_NORMAL
-                )) {
-                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
-        val side = minOf(decoded.width, decoded.height)
-        val scale = minOf(1f, PHOTO_PX.toFloat() / side)
-        val matrix = android.graphics.Matrix().apply {
-            postScale(scale, scale)
-            if (degrees != 0f) postRotate(degrees)
-        }
-        val square = Bitmap.createBitmap(
-            decoded, (decoded.width - side) / 2, (decoded.height - side) / 2, side, side, matrix, true
-        )
-        val bytes = java.io.ByteArrayOutputStream().use { out ->
-            square.compress(Bitmap.CompressFormat.JPEG, 90, out)
+    /** The cover as a JPEG at most [px] a side, for Drive. */
+    fun smaller(path: String?, px: Int): ByteArray? = runCatching {
+        val bitmap = load(path, px) ?: return null
+        val k = px.toFloat() / maxOf(bitmap.width, bitmap.height)
+        val small = if (k >= 1f) bitmap else Bitmap.createScaledBitmap(bitmap, (bitmap.width * k).toInt(), (bitmap.height * k).toInt(), true)
+        java.io.ByteArrayOutputStream().use { out ->
+            small.compress(Bitmap.CompressFormat.JPEG, 86, out)
             out.toByteArray()
         }
-        if (square !== decoded) square.recycle()
-        decoded.recycle()
-        save(bookId, bytes)
     }.getOrNull()
 
     /** Raw bytes, for handing artwork to the media session. */
@@ -157,7 +122,6 @@ class CoverStore(context: Context) {
     companion object {
         /** The folder under filesDir, shared with [CoverProvider]. */
         const val DIR = "covers"
-        private const val PHOTO_PX = 1200
     }
 
     private fun evict(path: String) {

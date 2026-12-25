@@ -207,7 +207,8 @@ class PlayerConnection(
      * download service start from the background.
      */
     private fun keepDriveCopy(book: Book) {
-        if (book.fromDrive) DriveMedia.download(book)
+        // (A TV has little room, and is always at home: there it only streams.)
+        if (book.fromDrive && !(context.applicationContext as com.glassbook.app.GlassBookApp).onTv) DriveMedia.download(book)
     }
 
     /** Plays [book] from its saved place, or carries on if it's already the one loaded. */
@@ -258,7 +259,9 @@ class PlayerConnection(
                 currentBookNow()?.let { play(it) }
                 return@withController
             }
-            if (c.isPlaying) c.pause() else {
+            // Loading counts as playing: it isn't yet, so a pause pressed then
+            // used to ask it to play again.
+            if (c.isPlaying || c.playWhenReady && c.playbackState == Player.STATE_BUFFERING) c.pause() else {
                 if (c.playbackState == Player.STATE_ENDED) c.seekTo(0, 0L)
                 c.play()
             }
@@ -276,7 +279,12 @@ class PlayerConnection(
         val step = settings.skipSeconds.value * 1_000L
         _positionMs.value = (_positionMs.value + if (forward) step else -step)
             .coerceIn(0L, _durationMs.value.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        withController { c -> if (forward) c.seekForward() else c.seekBack() }
+        withController { c ->
+            // Until a book has loaded the player drops a skip, so it's moved
+            // by its place in the book instead, which is always taken.
+            if (!c.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)) currentBookNow()?.let { seekInBook(c, it, _positionMs.value) }
+            else if (forward) c.seekForward() else c.seekBack()
+        }
     }
 
     /** Previous or next chapter, by the same rule the notification and the car use. */
@@ -287,10 +295,29 @@ class PlayerConnection(
     }
 
     fun setSpeed(speed: Float) {
+        HeldFast.from = null
         val clamped = speed.coerceIn(0.5f, 3f)
         _speed.value = clamped
         currentBookNow()?.let { library.saveSpeed(it.id, clamped) }
         withController { c -> c.playbackParameters = PlaybackParameters(clamped) }
+    }
+
+    /**
+     * Next held down (1.5): twice the speed, or half as much again when it's
+     * past that already, until it's let go. The book's own speed is as it was.
+     */
+    fun holdFast(on: Boolean) {
+        val c = controller ?: return
+        if (on) {
+            if (HeldFast.from != null) return
+            val now = c.playbackParameters.speed
+            HeldFast.from = now
+            c.setPlaybackSpeed(if (now < 2f) 2f else (now * 1.5f).coerceAtMost(3f))
+        } else {
+            val back = HeldFast.from ?: return
+            HeldFast.from = null
+            c.setPlaybackSpeed(back)
+        }
     }
 
     /** Stops and forgets [bookId] if it's the one loaded: it's being removed from the library. */
@@ -321,13 +348,30 @@ class PlayerConnection(
         if (wasPlaying) c.play()
     }
 
+    /**
+     * After a sync (1.5): the book that's loaded but not playing goes to where
+     * another device has left it since. Play on the TV used to carry on from
+     * where the TV was, however far the phone had read on.
+     */
+    fun goToSaved() {
+        val c = controller ?: return
+        val book = currentBookNow() ?: return
+        if (c.playWhenReady || BookItems.bookIdOf(c.currentMediaItem?.mediaId) != book.id) return
+        if (kotlin.math.abs(book.positionMs - _positionMs.value) < 2_000L) return
+        _positionMs.value = book.positionMs
+        seekInBook(c, book, book.positionMs)
+    }
+
     private fun seekInBook(c: MediaController, book: Book, positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
         if (book.isMultiFile) {
             val (index, offset) = book.locate(target)
             c.seekTo(index, offset)
-        } else {
+        } else if (c.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
             c.seekTo(target)
+        } else {
+            // Until it has loaded, a plain seek is dropped. By its place in the playlist it's always taken.
+            c.seekTo(c.currentMediaItemIndex, target)
         }
     }
 
@@ -366,4 +410,10 @@ class PlayerConnection(
             }
         }
     }
+}
+
+/** Next is being held to play faster, and this is the speed it goes back to. Never saved as the book's own. */
+internal object HeldFast {
+    @Volatile
+    var from: Float? = null
 }

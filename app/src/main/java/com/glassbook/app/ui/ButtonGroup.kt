@@ -1,8 +1,7 @@
 package com.glassbook.app.ui
 
-import androidx.compose.ui.graphics.luminance
+import com.glassbook.app.ui.liquid.tonePiece
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,11 +32,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.glassbook.app.ui.liquid.filled
+import com.glassbook.app.ui.liquid.quiet
 import com.glassbook.app.ui.seaglass.clearGlass
 
 /**
- * A connected button group — Material 3 Expressive's shape, as Cider uses it
- * for transport and for album actions.
+ * A connected button group, Material 3 Expressive's shape, for transport
+ * and for a book's actions.
  *
  * The buttons share a row with only a hairline between them, and only the
  * group's outer ends get the large radius; the inner corners are tight. That
@@ -64,8 +65,8 @@ fun ButtonGroup(
         modifier
             .fillMaxWidth()
             .height(height),
-        // Frosted Glass: separate pieces of glass, with air between them.
-        horizontalArrangement = Arrangement.spacedBy(if (com.glassbook.app.ui.liquid.LocalLiquid.current != null) 10.dp else 4.dp),
+        // Material Glass: separate pieces of glass, with air between them.
+        horizontalArrangement = Arrangement.spacedBy(if (com.glassbook.app.ui.liquid.LocalLiquid.current != null) 7.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
@@ -91,8 +92,12 @@ fun RowScope.GroupButton(
     /** Overrides every corner — for a button whose shape carries meaning, like play. */
     cornerOverride: Dp? = null,
     enabled: Boolean = true,
+    /** Composed inside the button: a menu that should grow out of it (2.3). */
+    overlay: @Composable () -> Unit = {},
     onClick: () -> Unit
 ) {
+    // A menu in [overlay] grows out of this button.
+    val anchor = rememberMenuAnchor()
     // Sea Glass: each part is its own piece of glass. A quiet part is clear
     // glass, a colored one (play, an accent) glass in that color; the wide
     // middle is the most worn piece, as play is in the player.
@@ -115,6 +120,7 @@ fun RowScope.GroupButton(
                 .weight(weight)
                 .fillMaxHeight()
                 .padding(horizontal = 3.dp)
+                .menuAnchor(anchor)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
@@ -125,48 +131,50 @@ fun RowScope.GroupButton(
                     Text(text = label, style = MaterialTheme.typography.titleSmall, color = ink)
                 }
             }
+            androidx.compose.runtime.CompositionLocalProvider(LocalMenuAnchor provides anchor) { overlay() }
         }
         return
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    FeltTaps(interaction)
+    // In quickly and flat, out with a bounce (Motion.hold, Motion.release).
     val squash by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f),
+        animationSpec = if (pressed) Motion.hold() else Motion.release(),
         label = "groupPress"
     )
-    // Frosted Glass: each part a capsule of frosted glass in its color.
+    // Material Glass: ovals either side of a filled, squarer middle. Pressed,
+    // a part swells into its neighbors and squares off, and springs back.
     val liquid = com.glassbook.app.ui.liquid.LocalLiquid.current
     if (liquid != null) {
-        val glassDark = liquid.dark || container.alpha > 0.5f && container.luminance() < 0.5f
+        val tones = liquid.tones
+        val filled = weight > 1.5f
+        val swell by animateFloatAsState(
+            targetValue = if (pressed) 1f else 0f,
+            animationSpec = if (pressed) Motion.hold() else Motion.release(),
+            label = "groupSwell"
+        )
+        val body = if (filled) tones.filled() else tones.quiet()
+        val ink = if (filled) tones.onPrimary else tones.onContainer
+        val corner = (if (filled) 26.dp - 10.dp * swell else 36.dp - 18.dp * swell).coerceAtLeast(4.dp)
         Box(
             Modifier
-                .weight(weight)
+                .weight((weight * (1f + (if (filled) 0.09f else 0.24f) * swell)).coerceAtLeast(0.1f))
                 .fillMaxHeight()
-                .graphicsLayer {
-                    scaleX = squash
-                    scaleY = squash
-                }
-                .then(
-                    with(com.glassbook.app.ui.liquid.FrostedGlass) {
-                        Modifier.frosted(if (enabled) container else container.copy(alpha = container.alpha * 0.5f), glassDark)
-                    }
-                )
-                .clip(RoundedCornerShape(percent = 50))
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onClick
-                ),
+                .menuAnchor(anchor)
+                .tonePiece(if (enabled) body else body.copy(alpha = 0.5f), corner)
+                .clip(RoundedCornerShape(corner))
+                .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            val tint = if (enabled) content else content.copy(alpha = 0.35f)
+            val tint = if (enabled) ink else ink.copy(alpha = 0.4f)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))
                 if (icon != null && label != null) Spacer(Modifier.width(8.dp))
                 if (label != null) Text(text = label, style = MaterialTheme.typography.titleMedium, color = tint)
             }
+            androidx.compose.runtime.CompositionLocalProvider(LocalMenuAnchor provides anchor) { overlay() }
         }
         return
     }
@@ -177,6 +185,7 @@ fun RowScope.GroupButton(
         Modifier
             .weight(weight)
             .fillMaxHeight()
+            .menuAnchor(anchor)
             .graphicsLayer {
                 scaleX = squash
                 scaleY = squash
@@ -210,5 +219,6 @@ fun RowScope.GroupButton(
                 )
             }
         }
+        androidx.compose.runtime.CompositionLocalProvider(LocalMenuAnchor provides anchor) { overlay() }
     }
 }

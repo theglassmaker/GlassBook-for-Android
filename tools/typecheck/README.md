@@ -60,6 +60,12 @@ compiler".
 media3-exoplayer-hls isn't needed: nothing references its classes, and
 DefaultMediaSourceFactory loads it by reflection.
 
+## The engine (1.4)
+
+The on-device speech engine, sherpa-onnx, is an .aar from its GitHub release,
+not from the Gradle cache: put its `classes.jar` (unzipped from
+sherpa-onnx-2.0.3.aar) in `$TC_JARS/cp/` with the rest.
+
 ## Staging them (1.7)
 
 With the session linked to the Mac, ask once for read access to

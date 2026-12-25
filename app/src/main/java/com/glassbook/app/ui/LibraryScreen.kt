@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -35,7 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,14 +60,15 @@ import com.glassbook.app.data.GroupMode
 import com.glassbook.app.data.GridSize
 import com.glassbook.app.ui.liquid.liquidBackdrop
 import com.glassbook.app.data.groupKey
-import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import androidx.compose.animation.animateContentSize
 import com.glassbook.app.ui.seaglass.chromePill
 import com.glassbook.app.ui.seaglass.seaCoverPool
 import androidx.compose.ui.unit.sp
 
 /**
  * The library: a grid of covers, two columns on a phone and more on a tablet
- * (160dp minimum per tile), under a Cider-style bar whose controls sit in
+ * (160dp minimum per tile), under a bar whose controls sit in
  * pills so they read over any cover scrolling beneath.
  *
  * Nothing happens on a pull down. Adding books is the + button, and looking
@@ -84,7 +84,8 @@ internal fun LibraryScreen(
     groupMode: GroupMode,
     onGroupChange: (GroupMode) -> Unit,
     bottomInset: Dp,
-    onAddBook: () -> Unit,
+    /** Add books, as a tray growing out of the + (1.4); null from the empty page's button. */
+    onAddBook: (MenuAnchor?) -> Unit,
     onSearch: () -> Unit,
     onOpenBook: (Book) -> Unit,
     onPlayBook: (Book) -> Unit,
@@ -94,8 +95,7 @@ internal fun LibraryScreen(
     /** A collection's own cover (CollectionArt), blank for none. */
     collectionCover: (String) -> String,
     gridSize: GridSize,
-    onGridSize: (GridSize) -> Unit,
-    hazeState: HazeState
+    onGridSize: (GridSize) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val haptics = rememberHaptics()
@@ -104,6 +104,8 @@ internal fun LibraryScreen(
     val small = morph.shown == GridSize.SMALL
     // Glass: the page, recorded for the bar's buttons to be glass over it.
     val pageGlass = com.glassbook.app.ui.liquid.rememberPageBackdrop(MaterialTheme.colorScheme.background)
+    val pageHaze = rememberPageHaze()
+    OnTabAgain(gridState)
 
     // How far the big title has scrolled away. Read in layers, not in
     // composition, so scrolling doesn't rebuild the screen.
@@ -126,7 +128,9 @@ internal fun LibraryScreen(
             columns = GridCells.Adaptive(minSize = morph.shown.cell()),
             state = gridState,
             modifier = Modifier
+                .followTheme()
                 .fillMaxSize()
+                .hazeSource(pageHaze)
                 .widthIn(max = ContentMaxWidth)
                 .align(Alignment.TopCenter)
                 .measuredBy(morph)
@@ -138,7 +142,7 @@ internal fun LibraryScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "header") {
                 Column {
-                    Spacer(Modifier.statusBarsPadding().height(56.dp))
+                    Spacer(Modifier.statusRoomPadding().height(PageTitleTop))
                     Text(
                         text = tr("Library"),
                         style = MaterialTheme.typography.displaySmall,
@@ -173,7 +177,7 @@ internal fun LibraryScreen(
                 items(6, key = { "skeleton-$it" }) { BookTileSkeleton(it) }
             } else if (books.isEmpty() && !importing) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                    EmptyLibrary(onAdd = onAddBook)
+                    EmptyLibrary(onAdd = { onAddBook(null) })
                 }
             }
 
@@ -184,7 +188,7 @@ internal fun LibraryScreen(
             sections.forEach { (heading, entries) ->
                 if (heading.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "h-$heading", contentType = "heading") {
-                        SectionLabel(tr(heading).uppercase(), modifier = Modifier.padding(top = 6.dp))
+                        Caption(tr(heading), modifier = Modifier.padding(top = 6.dp))
                     }
                 }
                 items(
@@ -206,10 +210,6 @@ internal fun LibraryScreen(
                             onPlay = {
                                 haptics.play(if (nowPlaying?.isPlaying(item.book.id) == true) Haptic.Pause else Haptic.Resume)
                                 onPlayBook(item.book)
-                            },
-                            onLongClick = {
-                                haptics.play(Haptic.ToggleOn)
-                                onMenu(LibraryMenu.BookActions(item.book))
                             },
                             modifier = tile
                         )
@@ -234,25 +234,34 @@ internal fun LibraryScreen(
         }
 
         TopGlassFade(
-            hazeState = hazeState,
+            hazeState = pageHaze,
             pageColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.align(Alignment.TopCenter),
             active = scrolled
         )
 
+        val addAnchor = rememberMenuAnchor()
         TopBar(
             title = tr("Library"),
-            collapse = { collapse.value },
+            collapse = collapse,
             actions = listOfNotNull(
-                BarAction(Icons.Filled.Search, tr("Search"), onSearch).takeIf { books.isNotEmpty() },
-                BarAction(Icons.Filled.Add, tr("Add books"), onAddBook)
+                BarAction(Icons.Filled.Search, tr("Search"), onClick = onSearch).takeIf { books.isNotEmpty() },
+                BarAction(Icons.Filled.Add, tr("Add books"), anchor = addAnchor) { onAddBook(addAnchor) }
             ),
-            backdrop = pageGlass
+            page = pageGlass
         )
     }
 }
 
-class BarAction(val icon: ImageVector, val description: String, val onClick: () -> Unit)
+/** [anchor]: a tray grows out of this button, when it opens one (1.4). */
+class BarAction(
+    val icon: ImageVector,
+    val description: String,
+    val anchor: MenuAnchor? = null,
+    /** At work: a loader in place of its symbol. */
+    val spinning: Boolean = false,
+    val onClick: () -> Unit
+)
 
 /**
  * How far a page's big title has gone up under the bar: 0 at rest, 1 once
@@ -276,66 +285,42 @@ fun Modifier.bigTitleFade(collapse: () -> Float): Modifier =
     graphicsLayer { alpha = (1f - collapse() / 0.5f).coerceIn(0f, 1f) }
 
 /**
- * The bar, as Cider draws it: controls in pills rather than straight on the
- * content. Left, the page's name in its own pill, arriving only once the big
- * heading has scrolled away. Right, the icons, always in theirs.
+ * The bar: controls in pills rather than straight on the content. Left, the
+ * page's name in its own pill, arriving only once the big heading has scrolled
+ * away. Right, the icons, always in theirs. In Material Glass both are real
+ * glass over the page ([page]).
  */
 @Composable
-fun TopBar(
+internal fun TopBar(
     title: String,
-    collapse: () -> Float,
+    collapse: State<Float>,
     actions: List<BarAction>,
-    modifier: Modifier = Modifier,
-    /** Glass: the page's own backdrop, for the buttons' pill to be real glass over it (rememberPageBackdrop). */
-    backdrop: com.glassbook.app.ui.liquid.LiquidBackdrop? = null
+    page: com.glassbook.app.ui.liquid.LiquidBackdrop?,
+    modifier: Modifier = Modifier
 ) {
-    val pillColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
     Row(
         modifier
             .fillMaxWidth()
-            .statusBarsPadding()
+            .statusRoomPadding()
             .height(60.dp)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .graphicsLayer {
-                    val shown = ((collapse() - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                    alpha = shown
-                    translationY = (1f - shown) * 8.dp.toPx()
-                }
-                // Glass: Apple's bar title, plain on the page's fade, no pill.
-                // Sea Glass: a capsule of clear glass.
-                .then(
-                    if (com.glassbook.app.ui.liquid.LocalLiquid.current != null) Modifier.padding(horizontal = 8.dp, vertical = 11.dp)
-                    else Modifier.chromePill(pillColor, seed = 12).padding(horizontal = 20.dp, vertical = 11.dp)
-                )
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        }
+        TitlePill(title, collapse, page)
         Spacer(Modifier.weight(1f))
         if (actions.isNotEmpty()) Row(
             Modifier
-                .chromePill(pillColor, seed = 13, backdrop = backdrop)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .chromePill(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f), seed = 13, backdrop = page)
+                .animateContentSize(Motion.spatial())
+                .padding(horizontal = if (actions.size == 1) 2.dp else 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             actions.forEach { action ->
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = action.onClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = action.icon,
-                        contentDescription = action.description,
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                BarButton(
+                    action.icon, action.description, spinning = action.spinning,
+                    modifier = if (action.anchor != null) Modifier.menuAnchor(action.anchor, 20.dp) else Modifier,
+                    onClick = action.onClick
+                )
             }
         }
     }
@@ -351,39 +336,53 @@ fun BookTile(
     book: Book,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
-    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** Which part of the page the tile is in, so the same book twice on a page has two flight keys. */
     slot: String = "grid",
     /** Library's Small grid (1.0): the cover, a smaller play button, the title on one line. */
-    small: Boolean = false
+    small: Boolean = false,
+    /** Which menu the tile opens on a hold (1.4). */
+    place: BookMenuPlace = BookMenuPlace.LIBRARY
 ) {
-    val (colors, _) = rememberArtworkPalette(book.coverPath)
+    val (colors, _) = rememberArtworkColors(book.coverPath)
     var cover by remember(book.coverPath) { mutableStateOf<Bitmap?>(null) }
     val flight = slotKey(book.id, slot)
     val sea = com.glassbook.app.ui.seaglass.LocalSea.current != null
     val corner = if (small) 12.dp else 14.dp
+    // Held, the cover lifts off the page and its menu grows out of it (1.4).
+    var menuOpen by remember { mutableStateOf(false) }
+    val anchor = rememberMenuAnchor()
+    val hasMenu = bookMenuAvailable()
 
     Column(
         modifier
             .fillMaxWidth()
-            .combinedClickable(
+            .holdForMenu(
+                anchor = anchor,
                 onClick = {
                     CoverFlight.key = flight
                     onOpen()
                 },
-                onLongClick = onLongClick
+                onHold = if (hasMenu) ({ menuOpen = true }) else null
             )
     ) {
+        BookMenuFor(
+            book = book,
+            expanded = menuOpen,
+            onDismiss = { menuOpen = false },
+            anchor = PressedAnchor,
+            place = place
+        )
         Box {
             // Sea Glass: each cover lying in a pool of its own color.
             Artwork(
-                path = book.coverPath,
+                url = book.coverPath,
                 sizeDp = if (small) 120.dp else 200.dp,
                 corner = corner,
                 fill = true,
                 onBitmap = { cover = it },
                 modifier = Modifier
+                    .menuAnchor(anchor, corner)
                     .seaCoverPool(book.coverPath.orEmpty(), corner, strength = 0.9f)
                     .flightSource(flight, RoundedCornerShape(corner))
             )
@@ -439,17 +438,7 @@ fun BookTile(
         if (book.progress > 0f) {
             Spacer(Modifier.height(7.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LinearProgressIndicator(
-                    progress = { book.progress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = colors.accent,
-                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
-                )
+                HowFar(book.progress, rowAccent(colors), MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f), Modifier.weight(1f))
                 Spacer(Modifier.size(8.dp))
                 Text(
                     text = if (book.progress >= 0.99f) tr("Done") else timeLeft(book.durationMs - book.positionMs),

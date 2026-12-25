@@ -39,7 +39,7 @@ class LibraryStore(context: Context) {
 
     init {
         scope.launch {
-            val read = withContext(Dispatchers.IO) { read() }
+            val read = withContext(Dispatchers.IO) { _waiting.value = pending(); read() }
             _books.value = read
             _loaded.value = true
         }
@@ -85,6 +85,10 @@ class LibraryStore(context: Context) {
         return waiting.size
     }
 
+    private val _waiting = MutableStateFlow<List<SavedBook>>(emptyList())
+    /** [pending], as it changes: a TV shows what's only on the phone (1.5). */
+    val waiting: StateFlow<List<SavedBook>> = _waiting.asStateFlow()
+
     /** Backed-up books not on this phone yet. */
     fun pending(): List<SavedBook> = runCatching {
         val array = JSONArray(prefs.getString(PENDING, null) ?: return emptyList())
@@ -92,14 +96,15 @@ class LibraryStore(context: Context) {
     }.getOrDefault(emptyList())
 
     private fun savePending(list: List<SavedBook>) {
+        _waiting.value = list
         if (list.isEmpty()) prefs.edit().remove(PENDING).apply()
         else prefs.edit().putString(PENDING, JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()).apply()
     }
 
-    fun update(book: Book) {
+    fun update(book: Book, persist: Boolean = true) {
         if (!_loaded.value) return
         _books.value = _books.value.map { if (it.id == book.id) book else it }
-        write()
+        if (persist) write()
     }
 
     /** Told about removals and deleted bookmarks, so a sync carries them to other phones (1.3). */
@@ -126,10 +131,16 @@ class LibraryStore(context: Context) {
 
     fun get(id: String): Book? = _books.value.firstOrNull { it.id == id }
 
-    fun savePosition(id: String, positionMs: Long) {
+    /**
+     * The place in a book. [persist] false keeps it in memory only, so what's
+     * on screen follows it without rewriting the library file: the service
+     * writes once a minute while a book plays on, and always on a pause, a
+     * seek, the end, or the app going (1.4).
+     */
+    fun savePosition(id: String, positionMs: Long, persist: Boolean = true) {
         val current = get(id) ?: return
         if (current.positionMs == positionMs) return
-        update(current.copy(positionMs = positionMs))
+        update(current.copy(positionMs = positionMs), persist = persist)
     }
 
     /** Stamped whenever a book starts playing, from the app or the car. */
@@ -149,6 +160,12 @@ class LibraryStore(context: Context) {
         val current = get(id) ?: return
         if (current.durationMs <= 0L) return shelve(id)
         update(current.copy(positionMs = current.durationMs))
+    }
+
+    /** Back to the beginning, and back on Continue listening (1.4). */
+    fun markUnfinished(id: String) {
+        val current = get(id) ?: return
+        update(current.copy(positionMs = 0L, shelvedAt = 0L, lastPlayedAt = System.currentTimeMillis()))
     }
 
     fun saveSpeed(id: String, speed: Float) {
@@ -193,6 +210,16 @@ class LibraryStore(context: Context) {
         if (_books.value.none { it.collection == from }) return
         _books.value = _books.value.map { if (it.collection == from) it.copy(collection = to.trim()) else it }
         write()
+    }
+
+    /** A bookmark's own name (1.5). Blank keeps the one it had. */
+    fun renameBookmark(id: String, bookmarkId: String, name: String) {
+        val current = get(id) ?: return
+        val label = name.trim()
+        if (label.isEmpty()) return
+        update(current.copy(bookmarks = current.bookmarks.map {
+            if (it.id == bookmarkId && it.label != label) it.copy(label = label, editedAt = System.currentTimeMillis()) else it
+        }))
     }
 
     fun removeBookmark(id: String, bookmarkId: String) {
@@ -283,8 +310,8 @@ class LibraryStore(context: Context) {
                     if (b.driveFolder.isNotBlank()) {
                         put("driveFolder", b.driveFolder)
                         put("driveFiles", JSONArray(b.driveFiles))
-                        if (b.driveCover.isNotBlank()) put("driveCover", b.driveCover)
                     }
+                    if (b.driveCover.isNotBlank()) put("driveCover", b.driveCover)
                     put("sources", JSONArray().also { arr ->
                         b.sources.forEach { src ->
                             arr.put(JSONObject().apply {
@@ -301,6 +328,7 @@ class LibraryStore(context: Context) {
                                 put("positionMs", m.positionMs)
                                 put("label", m.label)
                                 put("createdAt", m.createdAt)
+                                if (m.editedAt > 0L) put("editedAt", m.editedAt)
                             })
                         }
                     })
@@ -344,7 +372,8 @@ class LibraryStore(context: Context) {
                 id = o.optString("id"),
                 positionMs = o.optLong("positionMs"),
                 label = o.optString("label"),
-                createdAt = o.optLong("createdAt")
+                createdAt = o.optLong("createdAt"),
+                editedAt = o.optLong("editedAt")
             )
         }
     }

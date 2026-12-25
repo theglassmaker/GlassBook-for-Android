@@ -1,5 +1,11 @@
 package com.glassbook.app.ui
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.Animatable
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -8,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
@@ -27,41 +34,49 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.filled.PlaylistRemove
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.PlaylistRemove
+import androidx.compose.material.icons.filled.RemoveDone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LibraryAddCheck
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,40 +87,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassbook.app.GlassBookApp
 import com.glassbook.app.data.Audnexus
 import com.glassbook.app.data.Book
-import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.data.Bookmark
+import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.data.Importer
 import com.glassbook.app.data.MetadataReader
 import com.glassbook.app.data.chapterAt
 import com.glassbook.app.data.sortedBy
 import com.glassbook.app.player.SamplePlayer
+import com.glassbook.app.ui.liquid.liquidBackdrop
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import kotlin.math.roundToInt
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
-import com.glassbook.app.ui.liquid.liquidBackdrop
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.foundation.layout.height
 
 private enum class Tab { LISTEN_NOW, LIBRARY, DISCOVER, SEARCH, SETTINGS }
 
@@ -129,6 +144,12 @@ private sealed interface Page {
     /** Want to Listen, opened from the bookmark beside Discover's refresh. */
     data object WantList : Page {
         override val key = "want-list"
+        override val flight: String? = null
+    }
+
+    /** What you've listened to, opened out of Listen Now's clock (1.5, a sheet before). */
+    data object History : Page {
+        override val key = "history"
         override val flight: String? = null
     }
 
@@ -180,8 +201,11 @@ fun GlassBookRoot(
     openPlayer: Int = 0,
     /** A launcher shortcut to act on (1.3; see Shortcuts). */
     shortcut: String? = null,
-    onShortcutHandled: () -> Unit = {}
+    onShortcutHandled: () -> Unit = {},
+    /** The picture behind the pages (ui/scenery). Null with none. */
+    background: com.glassbook.app.ui.scenery.Wish? = null
 ) {
+    val haptics = rememberHaptics()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val library = app.library
@@ -233,16 +257,47 @@ fun GlassBookRoot(
     var libraryMenu by remember { mutableStateOf<LibraryMenu?>(null) }
     var pendingRemoval by remember { mutableStateOf<Book?>(null) }
     // Holding a book on Listen Now (1.1).
-    var listenMenu by remember { mutableStateOf<Book?>(null) }
-    var historyOpen by remember { mutableStateOf(false) }
     var goalOpen by remember { mutableStateOf(false) }
     val dailyGoal by settings.dailyGoal.collectAsStateWithLifecycle()
+    val showStreak by settings.showStreak.collectAsStateWithLifecycle()
+    val showGoal by settings.showGoal.collectAsStateWithLifecycle()
     val wantedKeys = remember(wanted) { wanted.map { it.key }.toSet() }
     val libraryIndex = remember(allBooks) { LibraryIndex(allBooks) }
     val pageState = rememberSaveableStateHolder()
+    // Where a collection or History opens out of: the point that was touched.
+    var openedFrom by remember { mutableStateOf(TransformOrigin.Center) }
     var playerOpen by remember { mutableStateOf(false) }
+    // The mini player or the bubble being pulled up into it.
+    val lift = remember { PlayerLift() }
+    // What was under the player when its book's page was opened from it (see
+    // openPlayingBook), which back from that page returns to.
+    var underPlayer by remember { mutableStateOf<UnderPlayer?>(null) }
+    // The player is fading over that page, and the pages under it change
+    // places without moving: it's in front of them.
+    var overBook by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf(false) }
+    // A tab tapped again: its page goes back up to its top (OnTabAgain).
+    var tabAgain by remember { mutableIntStateOf(0) }
+    // Where an update's tray grows from: the banner, or Settings' row (1.4).
+    val updateBannerAnchor = rememberMenuAnchor()
+    val updateRowAnchor = rememberMenuAnchor()
+    var updateFrom by remember { mutableStateOf<MenuAnchor?>(null) }
+    // Settings › About › Welcome tour plays it again (1.4).
+    var tourAgain by remember { mutableStateOf(false) }
+    var tourOn by remember { mutableStateOf(false) }
+    // The player is closing by shrinking into the mini player: it stays until
+    // it has landed, and the mini player is there under it at once rather than
+    // fading in beside it.
+    var minimizing by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen) {
+        if (!playerOpen) return@LaunchedEffect
+        minimizing = false
+        if (!overBook) underPlayer = null
+    }
 
     var addSourceOpen by remember { mutableStateOf(false) }
+    // Where the Add books tray grows from: the + that was tapped (1.4).
+    var addFrom by remember { mutableStateOf<MenuAnchor?>(null) }
     var bookmarksFor by remember { mutableStateOf<String?>(null) }
     var matchFor by remember { mutableStateOf<String?>(null) }
 
@@ -252,14 +307,22 @@ fun GlassBookRoot(
 
     // The chrome takes the playing cover's hue, animated so a new book
     // re-tints the bar rather than snapping it.
-    val (nowColors, _) = rememberArtworkPalette(currentBook?.coverPath)
+    val (nowColors, _) = rememberArtworkColors(currentBook?.coverPath)
     val chromeTint = animateColorAsState(nowColors.chromeBar, tween(600), label = "chromeBar")
     val chromeTintPale = animateColorAsState(nowColors.chromeBarPale, tween(600), label = "chromeBarPale")
     val adaptiveTabBar by settings.adaptiveTabBar.collectAsStateWithLifecycle()
-    // Glass: the page, recorded for the chrome's glass to refract.
+    val waveLine by settings.waveLine.collectAsStateWithLifecycle()
+    val fullCover by settings.fullCover.collectAsStateWithLifecycle()
+    val simplePlayer by settings.simplePlayer.collectAsStateWithLifecycle()
+    val scrubWholeBook by settings.scrubWholeBook.collectAsStateWithLifecycle()
+    val hideStatusBar by settings.hideStatusBar.collectAsStateWithLifecycle()
+    val scenery = remember { com.glassbook.app.ui.scenery.SceneryState() }
+    val seaGround = remember { com.glassbook.app.ui.seaglass.SeaGround() }
+    // Material Glass: the page, recorded for the chrome's glass to refract.
     val liquidLook = com.glassbook.app.ui.liquid.LocalLiquid.current
     val liquidBackdrop = remember { com.glassbook.app.ui.liquid.LiquidBackdrop() }
     liquidBackdrop.ground = MaterialTheme.colorScheme.background
+    if (liquidLook != null) androidx.compose.runtime.SideEffect { liquidBackdrop.tones = liquidLook.tones }
 
     // ---------------------------------------------------------------- importing
 
@@ -289,7 +352,7 @@ fun GlassBookRoot(
 
     suspend fun importSeparately(uris: List<Uri>): List<Book> =
         uris.mapIndexedNotNull { index, uri ->
-            importLabel = if (uris.size > 1) "Importing ${index + 1} of ${uris.size}" else "Reading tags"
+            importLabel = if (uris.size > 1) tr("Importing {0} of {1}", index + 1, uris.size) else tr("Reading tags")
             store(Importer.importOne(context, uri))
         }
 
@@ -324,7 +387,7 @@ fun GlassBookRoot(
         settings.addWatchedFolder(treeUri.toString())
         scope.launch {
             importing = true
-            importLabel = "Scanning folder"
+            importLabel = tr("Scanning folder")
             scanResults = newOnly(Importer.scanTree(context, treeUri))
             importing = false
             if (scanResults.isEmpty()) toast.show(tr("Nothing new in that folder"))
@@ -376,21 +439,19 @@ fun GlassBookRoot(
         if (book.id == currentBook?.id) player.togglePlayPause() else playBook(book)
     }
 
-    fun addBookmark() {
-        val book = currentBook ?: return
+    fun addBookmark(): String? {
+        val book = currentBook ?: return null
         val at = position.value
         val chapter = book.chapters.chapterAt(at)?.takeIf { book.hasChapters }
-        library.addBookmark(
-            book.id,
-            Bookmark(id = UUID.randomUUID().toString(), positionMs = at, label = chapter?.title ?: clock(at))
-        )
-        toast.show(tr("Bookmark added"), book.coverPath, Icons.Filled.Bookmark)
+        val mark = Bookmark(id = UUID.randomUUID().toString(), positionMs = at, label = chapter?.title ?: clock(at))
+        library.addBookmark(book.id, mark)
+        return mark.id
     }
 
     // ---------------------------------------------------------------- chrome
 
     /*
-     * The mini player gets out of the way while you scroll, as Cider's does:
+     * The mini player gets out of the way while you scroll:
      * scrolling down collapses it to a bubble beside the tab bar, scrolling
      * up brings the card back. It takes about 48dp of travel in one direction,
      * not every twitch, and changing direction starts the count over. Read
@@ -424,16 +485,28 @@ fun GlassBookRoot(
     val collapseAnim = animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
+        visibilityThreshold = Motion.FINE,
         label = "chromeCollapse"
     )
     var barBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    // Glass: on the same scroll the mini player becomes a bubble beside the
-    // bar, which narrows for it (only while something's playing).
-    val liquidMinimize = animateFloatAsState(
-        targetValue = if (collapsed) 1f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f),
-        label = "liquidMinimize"
-    )
+    // Material Glass's goes the same way in the same time, and has a bounce of
+    // its own on top: the bubble lands, gives, and comes back (chromeGeometry
+    // squashes it for what's past the end).
+    val landing = remember { Animatable(0f) }
+    LaunchedEffect(collapsed) {
+        if (!collapsed) landing.animateTo(0f, spring(dampingRatio = 1f, stiffness = 900f))
+        else {
+            androidx.compose.runtime.snapshotFlow { collapseAnim.value }.first { it > 0.90f }
+            landing.bounce()
+        }
+    }
+    // The player coming down into the bubble lands in it the same way.
+    LaunchedEffect(playerOpen) {
+        if (playerOpen || collapseAnim.value < 1f) return@LaunchedEffect
+        kotlinx.coroutines.delay(BUBBLE_CATCH_MS)
+        landing.bounce()
+    }
+    val liquidMinimize = remember { derivedStateOf { collapseAnim.value + landing.value } }
     // Wide (1.2): a phone on its side, an unfolded foldable, a tablet. The
     // tabs and what's playing move to a rail on the left (SideRail), and the
     // pages start after it with nothing floating over their foot.
@@ -475,7 +548,7 @@ fun GlassBookRoot(
     val pageTransition = updateTransition(dest, label = "page")
 
     /*
-     * The mini player contrasts with the page under it, as Cider's does: dark
+     * The mini player contrasts with the page under it: dark
      * over a light page, pale over a dark one. A book's page (in the library
      * or the store) has its own ground from its cover, every other page the
      * app's. [chromeMix] crossfades between the two versions when the page
@@ -487,7 +560,7 @@ fun GlassBookRoot(
         is Page.Store -> page.book.coverUrl
         else -> null
     }
-    val (pageColors, _) = rememberArtworkPalette(pageArt)
+    val (pageColors, _) = rememberArtworkColors(pageArt)
     val pageGround = if (pageArt != null) pageColors.background else MaterialTheme.colorScheme.background
     val chromeMix = animateFloatAsState(
         targetValue = if (pageGround.luminance() < 0.4f) 1f else 0f,
@@ -503,6 +576,7 @@ fun GlassBookRoot(
         dest is Dest.Pushed && dest.page is Page.Store -> "store"
         dest is Dest.Pushed && dest.page is Page.WantList -> "want-list"
         dest is Dest.Pushed && dest.page is Page.Collection -> "collection"
+        dest is Dest.Pushed && dest.page is Page.History -> "history"
         dest is Dest.Pushed -> "book"
         else -> dest.key
     }
@@ -538,6 +612,86 @@ fun GlassBookRoot(
     fun openBook(book: Book) = push(Page.Local(book.id, flightFor(book.id)))
     fun openStore(item: CatalogBook) = push(Page.Store(item, flightFor("store:${item.key}")))
 
+    /** The point last touched, as a share of the screen: what a page opens out of and closes back into. */
+    fun touched(): TransformOrigin {
+        val at = TouchedAnchor.spot ?: return TransformOrigin.Center
+        val screen = context.resources.displayMetrics
+        return TransformOrigin((at.x / screen.widthPixels).coerceIn(0f, 1f), (at.y / screen.heightPixels).coerceIn(0f, 1f))
+    }
+
+    /*
+     * The playing book's page, opened from the player. The page is put in
+     * place while the player is still in front of everything, and then the
+     * player fades from over it: they have the same cover in the same place,
+     * so what's seen is the player's words and buttons turning into the
+     * page's.
+     *
+     * Back from it is the same thing backwards, into the player, and then the
+     * pages under that are put back as they were.
+     */
+    fun openPlayingBook(book: Book) {
+        if (overBook) return
+        val before = stacks[tab].orEmpty()
+        val page = Page.Local(book.id, null)
+        // It's that book's page the player was opened over: only the player goes.
+        if (before.lastOrNull()?.key == page.key) {
+            minimizing = false
+            playerOpen = false
+            return
+        }
+        underPlayer = UnderPlayer(book.id, tab)
+        overBook = true
+        swapping = true
+        CoverBetween.begin(from = 0f)
+        push(page)
+        scope.launch {
+            // Laid out and drawn once before there's anything to see of it.
+            repeat(4) { androidx.compose.runtime.withFrameNanos {} }
+            swapping = false
+            playerOpen = false
+            CoverBetween.go(1f)
+            kotlinx.coroutines.delay(80)
+            CoverBetween.on = false
+            overBook = false
+        }
+    }
+
+    /** Back from a page: into the player, when that's where it was opened from. */
+    fun leave(from: Tab = tab) {
+        val under = underPlayer
+        underPlayer = null
+        val top = stacks[from].orEmpty().lastOrNull() as? Page.Local
+        if (under == null || under.tab != from || top?.bookId != under.book || currentBook?.id != under.book || overBook) {
+            pop(from)
+            return
+        }
+        overBook = true
+        CoverBetween.begin(from = 1f)
+        playerOpen = true
+        scope.launch {
+            // (Laid out once first: until then nothing's known of where the player has the cover.)
+            androidx.compose.runtime.withFrameNanos {}
+            CoverBetween.go(0f)
+            kotlinx.coroutines.delay(80)
+            CoverBetween.on = false
+            swapping = true
+            pop(from)
+            repeat(3) { androidx.compose.runtime.withFrameNanos {} }
+            swapping = false
+            overBook = false
+        }
+    }
+
+    /** A tab tapped, from either look's bar or the rail. Tapped again, it's back to its first page, or up to the top of it. */
+    fun selectTab(target: Tab) {
+        underPlayer = null
+        if (tab == target) {
+            if (stacks[target].isNullOrEmpty()) tabAgain++ else clearStack(target)
+            chromeCollapsed = false
+        }
+        tab = target
+    }
+
     // Launcher shortcuts (1.3): play where you left off, or a page.
     LaunchedEffect(shortcut) {
         val action = shortcut ?: return@LaunchedEffect
@@ -566,6 +720,7 @@ fun GlassBookRoot(
             com.glassbook.app.Shortcuts.ADD -> {
                 playerOpen = false
                 tab = Tab.LIBRARY
+                addFrom = null
                 addSourceOpen = true
             }
         }
@@ -590,6 +745,99 @@ fun GlassBookRoot(
         bookMenu = item
     }
 
+    // Covers of your own, from a book's ⋯ (BookCovers.kt): the picker outlives the menu.
+    val chooseCover = rememberCoverChooser(app, toast)
+
+    /*
+     * Every book's ⋯ menu (1.4), built here where playing, marking,
+     * collecting and downloading live, and read by each cover and row
+     * (BookMenu.kt). Built once: what changes (what's playing, what's
+     * downloaded) is read through these when a menu opens, and an open menu
+     * recomposes with them.
+     */
+    val booksNow = androidx.compose.runtime.rememberUpdatedState(allBooks)
+    val driveProgress = com.glassbook.app.player.DriveMedia.progress.collectAsStateWithLifecycle()
+    val playingNow = androidx.compose.runtime.rememberUpdatedState(currentBook?.id)
+    val bookMenuSource = remember {
+        BookMenuSource { book, place ->
+            // Fresh from the library, so the tray shows where the book is now.
+            val live = booksNow.value.firstOrNull { it.id == book.id } ?: book
+            val current = live.id == playingNow.value
+            val finished = live.finished
+            val chapter = live.chapters.chapterAt(live.positionMs)?.takeIf { live.hasChapters }
+            val meta = listOfNotNull(
+                live.author.takeIf { it.isNotBlank() },
+                chapter?.let { tr("Chapter {0} of {1}", live.chapters.indexOf(it) + 1, live.chapters.size) }
+                    ?: live.durationMs.takeIf { it > 0 }?.let { timeLeft(it) }
+            ).joinToString("  ·  ")
+            val play = MenuItem(
+                if (current && isPlaying) tr("Pause") else if (live.inProgress) tr("Resume") else tr("Play"),
+                if (current && isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow
+            ) { playOrPause(live) }
+            val done = MenuItem(
+                if (finished) tr("Mark as unfinished") else tr("Mark as finished"),
+                if (finished) Icons.Filled.RemoveDone else Icons.Filled.Check
+            ) {
+                if (finished) {
+                    library.markUnfinished(live.id)
+                    toast.show(tr("Marked as unfinished"), live.coverPath.orEmpty(), Icons.Filled.RemoveDone)
+                } else {
+                    // The loaded book is moved to its end in the player too,
+                    // or its next save would put its place back.
+                    if (current && live.durationMs > 0L) player.seekTo(live.durationMs)
+                    library.markFinished(live.id)
+                    toast.show(tr("Marked as finished"), live.coverPath.orEmpty(), Icons.Filled.Check)
+                }
+            }
+            val go = if (place == BookMenuPlace.BOOK_PAGE) null else MenuItem(tr("Go to book"), Icons.Outlined.MenuBook) {
+                if (place == BookMenuPlace.PLAYER && playerOpen) openPlayingBook(live)
+                else {
+                    playerOpen = false
+                    openBook(live)
+                }
+            }
+            val cover = MenuItem(tr("Cover"), Icons.Filled.Image, page = { coverPage(live, app, toast, scope, chooseCover) })
+            val details = MenuItem(tr("Find details online"), Icons.Filled.Search) { matchFor = live.id }
+            val collect = MenuItem(
+                tr("Move to collection"),
+                Icons.Filled.Folder,
+                detail = live.collection.takeIf { it.isNotBlank() },
+                page = { collectionPage(live, booksNow.value, library, toast, scope) { libraryMenu = LibraryMenu.NewCollection(live) } }
+            )
+            // A book from Drive (1.3): all of it kept here, or only its place.
+            val download = if (live.fromDrive) driveItem(live, toast, driveProgress.value) else null
+            val shelve = if (place != BookMenuPlace.LISTEN_NOW) null else MenuItem(tr("Remove from Continue Listening"), Icons.Filled.PlaylistRemove) {
+                library.shelve(live.id)
+                toast.show(tr("Removed from Continue Listening"), live.coverPath.orEmpty(), Icons.Filled.PlaylistRemove)
+            }
+            val remove = MenuItem(tr("Remove from library"), Icons.Filled.Delete, destructive = true) { pendingRemoval = live }
+            val playing = place == BookMenuPlace.PLAYER
+            MenuContent(
+                header = MenuHeader(title = live.title, subtitle = meta, artUrl = live.coverPath.orEmpty()),
+                // In the player, play is the big button under the cover already.
+                quick = listOf(
+                    if (playing) listOf(done) else listOf(play, done),
+                    listOfNotNull(download, cover, details)
+                ),
+                wide = go,
+                groups = listOf(listOf(collect), listOfNotNull(shelve, remove)),
+                // Material Glass: the same choices, two to a line.
+                glass = if (playing) listOf(listOfNotNull(go, done), listOf(cover, details), listOfNotNull(collect, download))
+                else listOf(
+                    listOfNotNull(play, go ?: done),
+                    if (go == null) listOf(collect, cover) else listOf(done, collect),
+                    if (go == null) listOfNotNull(details, download) else listOfNotNull(cover, download ?: details),
+                    if (go == null) emptyList() else if (download != null) listOf(details, remove) else emptyList(),
+                    listOfNotNull(shelve),
+                    if (go != null && download != null) emptyList() else listOf(remove)
+                ).filter { it.isNotEmpty() },
+                // Simple Menu: the same again as symbols, the likeliest first.
+                fan = if (playing) listOfNotNull(go, done, cover, collect, details, download)
+                else listOfNotNull(play, done, go, collect, download ?: cover, shelve ?: remove)
+            )
+        }
+    }
+
     // What Discover starts from: the book playing, then the others you've
     // started, then the newest.
     val seeds = remember(allBooks, currentBook?.id) {
@@ -600,7 +848,17 @@ fun GlassBookRoot(
             .take(5)
     }
 
-    CompositionLocalProvider(LocalToast provides toast, LocalNowPlaying provides nowPlaying) {
+    CompositionLocalProvider(
+        LocalToast provides toast,
+        LocalNowPlaying provides nowPlaying,
+        // Every book's ⋯, and whether a menu takes the cover's colors (1.4).
+        LocalBookMenu provides bookMenuSource,
+        LocalDynamicColor provides dynamicColor,
+        LocalPageItself provides hazeState,
+        com.glassbook.app.ui.scenery.LocalClearCards provides true,
+        LocalTabAgain provides tabAgain
+    ) {
+        Box(Modifier.fillMaxSize().noteTouches()) {
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -611,15 +869,33 @@ fun GlassBookRoot(
             SharedTransitionLayout {
                 val sharedScope = this
                 CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                    Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .liftsPlayer(lift, enabled = !wide && currentBook != null && !playerOpen, onPickUp = { playerOpen = true })
+                    ) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .padding(start = railStart, end = pageEnd)
+                                .behindPlayer(MaterialTheme.colorScheme.background)
                                 .nestedScroll(collapseOnScroll)
                                 .hazeSource(hazeState)
                                 .liquidBackdrop(if (liquidLook != null) liquidBackdrop else null)
                         ) {
+                            // Behind all of them, and the same one: only its layers move.
+                            if (background != null) {
+                                val motion by settings.backgroundMotion.collectAsStateWithLifecycle()
+                                val covered by remember { derivedStateOf { PlayerDepth.floatValue > 0.995f } }
+                                com.glassbook.app.ui.scenery.Scenery(
+                                    state = scenery,
+                                    wish = background,
+                                    tab = dest.tab,
+                                    bare = MaterialTheme.colorScheme.background,
+                                    moving = motion && !com.glassbook.app.ui.scenery.rememberCalm(),
+                                    still = covered
+                                )
+                            } else com.glassbook.app.ui.seaglass.SeaLight(dest.tab, under = seaGround)
+
                             /*
                              * Between tabs, a quarter-width slide in the
                              * direction of travel, so the page agrees with
@@ -637,9 +913,30 @@ fun GlassBookRoot(
                             pageTransition.AnimatedContent(
                                 contentKey = { it.key },
                                 transitionSpec = {
+                                    // Behind the player, where nobody sees them go (openPlayingBook).
+                                    if (swapping) return@AnimatedContent EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                                     val from = initialState
                                     val to = targetState
-                                    if (from.tab != to.tab) {
+                                    // A tab's own page to a collection or to History, or back.
+                                    val hop = listOf(from, to).firstOrNull { d -> d is Dest.Pushed && (d.page is Page.Collection || d.page is Page.History) }
+                                        ?.takeIf { from.tab == to.tab && minOf(from.depth, to.depth) == 0 }
+                                    if (hop != null) {
+                                        /*
+                                         * It opens out of what was tapped and
+                                         * closes back into it, as a folder does
+                                         * on a home screen: the page grows from
+                                         * that point while the one under it
+                                         * swells past you and fades.
+                                         */
+                                        val o = openedFrom
+                                        if (to == hop) {
+                                            (scaleIn(pageSpring(), initialScale = 0.84f, transformOrigin = o) + fadeIn(tween(200, delayMillis = 30))) togetherWith
+                                                (scaleOut(pageSpring(), targetScale = 1.06f, transformOrigin = o) + fadeOut(tween(170)))
+                                        } else {
+                                            (scaleIn(pageSpring(), initialScale = 1.06f, transformOrigin = o) + fadeIn(tween(220, delayMillis = 40))) togetherWith
+                                                (scaleOut(pageSpring(), targetScale = 0.84f, transformOrigin = o) + fadeOut(tween(160)))
+                                        }
+                                    } else if (from.tab != to.tab) {
                                         val dir = if (to.tab > from.tab) 1 else -1
                                         (slideInHorizontally(pageSpring()) { w -> dir * w / 4 } + fadeIn(tween(220))) togetherWith
                                             (slideOutHorizontally(pageSpring()) { w -> -dir * w / 4 } + fadeOut(tween(140)))
@@ -654,12 +951,28 @@ fun GlassBookRoot(
                                     }
                                 }
                             ) { d ->
+                                // A book's page and a store book's draw their
+                                // ground under the rail and pad their own
+                                // content (1.4): laid out after the rail, the
+                                // cover's color stopped in a line beside it.
+                                val bleeds = d is Dest.Pushed && (d.page is Page.Local || d.page is Page.Store)
                                 CompositionLocalProvider(
                                     LocalNavScope provides this,
+                                    // A book's page has its cover's colors for a ground, and nothing shows through it.
+                                    com.glassbook.app.ui.scenery.LocalScenery provides scenery.takeIf { background != null && !bleeds },
+                                    com.glassbook.app.ui.seaglass.LocalSeaGround provides
+                                        seaGround.takeIf { background == null && com.glassbook.app.ui.seaglass.LocalSea.current != null && !bleeds },
                                     LocalTabKey provides d.tab,
                                     LocalPageDepth provides d.depth,
-                                    LocalPageFlight provides (d as? Dest.Pushed)?.page?.flight
+                                    LocalPageFlight provides (d as? Dest.Pushed)?.page?.flight,
+                                    LocalPageInsets provides if (bleeds) PageInsets(railStart, pageEnd) else PageInsets()
                                 ) {
+                                  com.glassbook.app.ui.scenery.PictureInk {
+                                  Box(
+                                      Modifier
+                                          .fillMaxSize()
+                                          .then(if (bleeds) Modifier else Modifier.padding(start = railStart, end = pageEnd))
+                                  ) {
                                     pageState.SaveableStateProvider(d.key) {
                                         when (d) {
                                             Dest.ListenNow -> {
@@ -672,19 +985,23 @@ fun GlassBookRoot(
                                                     books = allBooks,
                                                     loaded = loaded,
                                                     bottomInset = bottomInset,
-                                                    onAddBook = { addSourceOpen = true },
-                                                    onOpenHistory = { historyOpen = true },
+                                                    onAddBook = { from -> addFrom = from; addSourceOpen = true },
+                                                    onOpenHistory = {
+                                                        openedFrom = touched()
+                                                        pageState.removeState(Dest.Pushed(Page.History, Tab.LISTEN_NOW.ordinal, 1).key)
+                                                        push(Page.History)
+                                                    },
                                                     onOpenBook = ::openBook,
                                                     onPlayBook = ::playOrPause,
-                                                    onBookMenu = { listenMenu = it },
                                                     goal = goal,
+                                                    showStreak = showStreak,
+                                                    showGoal = showGoal,
                                                     onOpenGoal = { goalOpen = true },
                                                     wanted = wanted,
                                                     onOpenStore = ::openStore,
                                                     onStoreMenu = ::openBookMenu,
                                                     onOpenWantList = { push(Page.WantList) },
-                                                    onOpenLibrary = { tab = Tab.LIBRARY },
-                                                    hazeState = hazeState
+                                                    onOpenLibrary = { selectTab(Tab.LIBRARY) }
                                                 )
                                             }
                                             Dest.Library -> LibraryScreen(
@@ -695,18 +1012,18 @@ fun GlassBookRoot(
                                                 groupMode = group,
                                                 onGroupChange = settings::setGroup,
                                                 bottomInset = bottomInset,
-                                                onAddBook = { addSourceOpen = true },
-                                                onSearch = {
-                                                    tab = Tab.SEARCH
-                                                },
+                                                onAddBook = { from -> addFrom = from; addSourceOpen = true },
+                                                onSearch = { selectTab(Tab.SEARCH) },
                                                 onOpenBook = ::openBook,
                                                 onPlayBook = ::playOrPause,
                                                 onMenu = { libraryMenu = it },
-                                                onOpenCollection = { push(Page.Collection(it)) },
+                                                onOpenCollection = {
+                                                    openedFrom = touched()
+                                                    push(Page.Collection(it))
+                                                },
                                                 collectionCover = { app.collectionArt.urlFor(it, collectionCovers) },
                                                 gridSize = gridSize,
-                                                onGridSize = settings::setGridSize,
-                                                hazeState = hazeState
+                                                onGridSize = settings::setGridSize
                                             )
                                             Dest.Discover -> DiscoverScreen(
                                                 model = discover,
@@ -718,8 +1035,7 @@ fun GlassBookRoot(
                                                 onBookMenu = ::openBookMenu,
                                                 onOpenWantList = { push(Page.WantList) },
                                                 bottomInset = bottomInset,
-                                                onOpenStore = ::openStore,
-                                                hazeState = hazeState
+                                                onOpenStore = ::openStore
                                             )
                                             Dest.Search -> SearchScreen(
                                                 books = books,
@@ -727,7 +1043,7 @@ fun GlassBookRoot(
                                                 bottomInset = bottomInset,
                                                 onOpenBook = ::openBook,
                                                 onOpenStore = ::openStore,
-                                                hazeState = hazeState
+                                                onPlayBook = ::playOrPause
                                             )
                                             Dest.Settings -> SettingsScreen(
                                                 settings = settings,
@@ -748,15 +1064,31 @@ fun GlassBookRoot(
                                                     }
                                                 },
                                                 appVersion = updater.currentVersion,
+                                                onShowTour = { tourAgain = true },
                                                 onCheckUpdates = {
                                                     if (updater.state.value !is com.glassbook.app.update.UpdateState.Available) updater.check(manual = true)
+                                                    updateFrom = updateRowAnchor
                                                     updateSheetOpen = true
                                                 },
+                                                updateAnchor = updateRowAnchor,
                                                 bottomInset = bottomInset,
-                                                hazeState = hazeState
+                                                library = remember(books, gridSize, currentBook?.id, currentBook?.coverPath, isPlaying, waveLine, adaptiveTabBar, collectionCovers, durationMs) {
+                                                    val on = currentBook
+                                                    LittleLibrary(
+                                                        items = libraryItems(books),
+                                                        gridSize = gridSize,
+                                                        collectionCover = { app.collectionArt.urlFor(it, collectionCovers) },
+                                                        book = on,
+                                                        isPlaying = isPlaying,
+                                                        // Where it is as the page opens. It isn't followed: the phones hold still.
+                                                        progress = if (on == null || durationMs <= 0) 0.38f else (position.value.toFloat() / durationMs).coerceIn(0f, 1f),
+                                                        waveLine = waveLine,
+                                                        adaptive = adaptiveTabBar
+                                                    )
+                                                }
                                             )
                                             is Dest.Pushed -> when (val page = d.page) {
-                                                is Page.Store -> StoreBookScreen(
+                                                is Page.Store -> BookGlass(page.book.coverUrl) { StoreBookScreen(
                                                     initial = page.book,
                                                     library = libraryIndex,
                                                     exclude = stacks[Tab.entries[d.tab]].orEmpty()
@@ -770,17 +1102,26 @@ fun GlassBookRoot(
                                                     bottomInset = bottomInset,
                                                     onOpenStore = ::openStore,
                                                     onOpenLibraryBook = ::openBook,
-                                                    onBack = { pop(Tab.entries[d.tab]) },
-                                                    hazeState = hazeState
-                                                )
+                                                    onBack = { leave(Tab.entries[d.tab]) },
+                                                    fullCover = fullCover
+                                                ) }
                                                 Page.WantList -> WantToListenScreen(
                                                     books = wanted,
                                                     library = libraryIndex,
                                                     bottomInset = bottomInset,
                                                     onOpenStore = ::openStore,
                                                     onBookMenu = ::openBookMenu,
-                                                    onBack = { pop(Tab.entries[d.tab]) },
-                                                    hazeState = hazeState
+                                                    onBack = { leave(Tab.entries[d.tab]) }
+                                                )
+                                                Page.History -> HistoryPage(
+                                                    books = allBooks,
+                                                    stats = app.stats,
+                                                    isPlaying = isPlaying,
+                                                    front = !playerOpen,
+                                                    bottomInset = bottomInset,
+                                                    onBack = { leave(Tab.entries[d.tab]) },
+                                                    onOpen = ::openBook,
+                                                    onPlay = ::playOrPause
                                                 )
                                                 is Page.Collection -> {
                                                     val members = remember(books, page.name) { books.filter { it.collection == page.name } }
@@ -790,12 +1131,10 @@ fun GlassBookRoot(
                                                         gridSize = gridSize,
                                                         onGridSize = settings::setGridSize,
                                                         bottomInset = bottomInset,
-                                                        hazeState = hazeState,
-                                                        onBack = { pop(Tab.entries[d.tab]) },
+                                                        onBack = { leave(Tab.entries[d.tab]) },
                                                         onOpenBook = ::openBook,
                                                         onPlayBook = ::playOrPause,
-                                                        onBookActions = { libraryMenu = LibraryMenu.BookActions(it) },
-                                                        onCollectionActions = { libraryMenu = LibraryMenu.CollectionActions(page.name) }
+                                                        onCollectionActions = { from -> libraryMenu = LibraryMenu.CollectionActions(page.name, from) }
                                                     )
                                                     // Emptied (its last book moved out or removed): back to Library.
                                                     LaunchedEffect(members.isEmpty()) {
@@ -803,7 +1142,7 @@ fun GlassBookRoot(
                                                     }
                                                 }
                                                 is Page.Local -> allBooks.firstOrNull { it.id == page.bookId }?.let { shown ->
-                                                    BookScreen(
+                                                    BookGlass(shown.coverPath) { BookScreen(
                                                         book = shown,
                                                         isCurrent = shown.id == currentBook?.id,
                                                         position = { position.value },
@@ -813,15 +1152,17 @@ fun GlassBookRoot(
                                                             player.playFrom(shown, chapter.startMs)
                                                             openPlayer()
                                                         },
-                                                        onMatchOnline = { matchFor = shown.id },
                                                         onOpenBookmarks = { bookmarksFor = shown.id },
-                                                        onBack = { pop(Tab.entries[d.tab]) },
-                                                        hazeState = hazeState
-                                                    )
+                                                        onBack = { leave(Tab.entries[d.tab]) },
+                                                        isPlaying = isPlaying && shown.id == currentBook?.id,
+                                                        fullCover = fullCover
+                                                    ) }
                                                 }
                                             }
                                         }
                                     }
+                                  }
+                                  }
                                 }
                             }
                         }
@@ -840,11 +1181,7 @@ fun GlassBookRoot(
                             SideRail(
                                 tabs = glassBookTabs(),
                                 selectedIndex = tab.ordinal,
-                                onTabSelected = { index ->
-                                    val chosen = Tab.entries[index]
-                                    if (chosen == tab) clearStack(chosen)
-                                    tab = chosen
-                                },
+                                onTabSelected = { index -> selectTab(Tab.entries[index]) },
                                 tint = {
                                     if (adaptiveTabBar) lerp(chromeTint.value, chromeTintPale.value, chromeMix.value)
                                     else chromeTint.value
@@ -873,17 +1210,19 @@ fun GlassBookRoot(
                                     .then(
                                         with(sharedScope) {
                                             Modifier.renderInSharedTransitionScopeOverlay(
-                                                renderInOverlay = { pageTransition.isRunning && !playerOpen },
+                                                renderInOverlay = { pageTransition.isRunning && !playerOpen && !overBook },
                                                 zIndexInOverlay = 1f
                                             )
                                         }
                                     )
                             )
                         } else if (liquidLook != null) {
-                            // Adaptive tab bar, in Glass: the glass takes the
-                            // page under it (a book's dark cover color turns it
-                            // dark) rather than the app's light or dark.
-                            val liquidBarDark = if (adaptiveTabBar) liquidPageDark else liquidLook.dark
+                            // The bar and the mini player are the opposite of what
+                            // they're over: dark glass on a light page, pale on a
+                            // dark one. Adaptive tab bar goes by the page under
+                            // them (a book's dark cover turns them pale) rather
+                            // than by the app's light or dark.
+                            val liquidBarDark = !(if (adaptiveTabBar) liquidPageDark else liquidLook.dark)
                             LiquidChromeHost(
                                 hazeState = hazeState,
                                 backdrop = liquidBackdrop,
@@ -893,18 +1232,14 @@ fun GlassBookRoot(
                                 minimized = collapsed,
                                 dark = liquidBarDark,
                                 selected = tab.ordinal,
-                                onSelect = { index ->
-                                    val chosen = Tab.entries[index]
-                                    // Tapping the tab you're on goes back to its top page.
-                                    if (chosen == tab) clearStack(chosen)
-                                    tab = chosen
-                                },
+                                onSelect = { index -> selectTab(Tab.entries[index]) },
                                 accessory = {
                                     currentBook?.let { book ->
                                         AnimatedVisibility(
                                             visible = !playerOpen,
-                                            enter = fadeIn(tween(180)),
-                                            exit = fadeOut(tween(140))
+                                            enter = if (minimizing) fadeIn(tween(180), initialAlpha = 1f) else fadeIn(tween(180)),
+                                            // (Pulled up, it stays until the card that comes up over it is all there.)
+                                            exit = fadeOut(tween(140, delayMillis = if (lift.opening) 90 else 0))
                                         ) {
                                             CompositionLocalProvider(LocalPlayerScope provides this) {
                                                 WithPosition(position) { positionMs ->
@@ -918,11 +1253,11 @@ fun GlassBookRoot(
                                                         isPlaying = isPlaying,
                                                         positionMs = positionMs - start,
                                                         durationMs = end - start,
-                                                        skipSeconds = skipSeconds,
                                                         minimize = liquidMinimize,
                                                         dark = liquidBarDark,
                                                         onPlayPause = player::togglePlayPause,
-                                                        onSkipForward = { player.skip(true) },
+                                                        waveLine = waveLine,
+                                                        loading = buffering,
                                                         onOpen = ::openPlayer
                                                     )
                                                 }
@@ -930,10 +1265,17 @@ fun GlassBookRoot(
                                         }
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.BottomCenter)
+                                modifier = Modifier.align(Alignment.BottomCenter).then(
+                                    with(sharedScope) {
+                                        Modifier.renderInSharedTransitionScopeOverlay(
+                                            renderInOverlay = { pageTransition.isRunning && !playerOpen && !overBook },
+                                            zIndexInOverlay = 1f
+                                        )
+                                    }
+                                )
                             )
                         } else {
-                        val miniVisible = currentBook != null
+                        val miniVisible = currentBook != null && !playerOpen
                         BottomGlassFade(
                             hazeState = hazeState,
                             pageColor = MaterialTheme.colorScheme.background,
@@ -941,7 +1283,7 @@ fun GlassBookRoot(
                                 val card = if (miniVisible) MiniPlayerHeight * (1f - collapseAnim.value.coerceIn(0f, 1f)) else 0.dp
                                 navInset + TabBarStripHeight + card
                             },
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier.align(Alignment.BottomCenter).chromeBehindPlayer(LocalConfiguration.current.screenHeightDp.dp)
                         )
 
                         /*
@@ -959,7 +1301,7 @@ fun GlassBookRoot(
                                 .then(
                                     with(sharedScope) {
                                         Modifier.renderInSharedTransitionScopeOverlay(
-                                            renderInOverlay = { pageTransition.isRunning && !playerOpen },
+                                            renderInOverlay = { pageTransition.isRunning && !playerOpen && !overBook },
                                             zIndexInOverlay = 1f
                                         )
                                     }
@@ -970,8 +1312,10 @@ fun GlassBookRoot(
                                 // the collapse is its own morph.
                                 AnimatedVisibility(
                                     visible = !playerOpen,
-                                    enter = fadeIn(tween(180)),
-                                    exit = fadeOut(tween(140))
+                                    // Under the shrinking player, already in place (see minimizing).
+                                    enter = if (minimizing) fadeIn(tween(180), initialAlpha = 1f) else fadeIn(tween(180)),
+                                    // (Pulled up, it stays until the card that comes up over it is all there.)
+                                    exit = fadeOut(tween(140, delayMillis = if (lift.opening) 90 else 0))
                                 ) {
                                     CompositionLocalProvider(LocalPlayerScope provides this) {
                                         WithPosition(position) { positionMs ->
@@ -986,6 +1330,8 @@ fun GlassBookRoot(
                                                 barBounds = { barBounds },
                                                 onPlayPause = player::togglePlayPause,
                                                 onOpen = ::openPlayer,
+                                                waveLine = waveLine,
+                                                loading = buffering,
                                                 // The card takes every touch that lands on it, gaps
                                                 // included, so nothing behind it opens by accident.
                                                 // Down to the bubble it takes none: the page is
@@ -1026,7 +1372,7 @@ fun GlassBookRoot(
                                         },
                                     tabs = glassBookTabs(),
                                     selectedIndex = tab.ordinal,
-                                    // Dark, as Cider's. With Adaptive tab bar on
+                                    // Dark. With Adaptive Tab Bar on
                                     // (Settings > Appearance) it follows the mini
                                     // player to its pale version over a dark page.
                                     tint = {
@@ -1038,12 +1384,7 @@ fun GlassBookRoot(
                                         else BarContentLight
                                     },
                                     hazeState = hazeState,
-                                    onTabSelected = { index ->
-                                        val chosen = Tab.entries[index]
-                                        // Tapping the tab you're on goes back to its top page.
-                                        if (chosen == tab) clearStack(chosen)
-                                        tab = chosen
-                                    }
+                                    onTabSelected = { index -> selectTab(Tab.entries[index]) }
                                 )
 
                                 // The room the bar gives up for the bubble: its
@@ -1067,7 +1408,10 @@ fun GlassBookRoot(
                                                     Modifier.clickable(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null
-                                                    ) { openPlayer() }
+                                                    ) {
+                                                        haptics.play(Haptic.Expand)
+                                                        openPlayer()
+                                                    }
                                                 } else Modifier
                                             )
                                     )
@@ -1076,39 +1420,39 @@ fun GlassBookRoot(
                         }
                         }
 
-                        // At the top, clear of the mini player.
-                        ToastHost(
-                            state = toast,
-                            backdrop = if (liquidLook != null) liquidBackdrop else null,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .statusBarsPadding()
-                                .padding(top = 10.dp)
-                        )
-
                         UpdateBanner(
                             release = updateBanner,
                             visible = !playerOpen && !updateSheetOpen,
-                            onOpen = { updateSheetOpen = true },
+                            onOpen = {
+                                updateFrom = updateBannerAnchor
+                                updateSheetOpen = true
+                            },
+                            anchor = updateBannerAnchor,
                             onDismiss = { updater.dismissBanner() },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .statusBarsPadding()
+                                .statusRoomPadding()
                                 .padding(top = 10.dp)
                         )
                     }
 
                     /*
-                     * The player fades in behind a cover that flies: the mini
-                     * player's cover and the full player's share a key, so it
-                     * grows out of the card (or the bubble) into place and
-                     * shrinks back on the way out. The fade is quick so the
-                     * flight is what you watch.
+                     * Upright, the player grows out of the mini player and
+                     * closes back on it as a card, its cover inside it (see
+                     * PlayerScreen's Minimize), so it's there at once and the
+                     * card does the rest. Beside the controls it fades in
+                     * behind a cover that flies: the mini player's cover and
+                     * the full player's share a key there.
                      */
+                    val playerMorphs = LocalConfiguration.current.let {
+                        !playerSideBySide(it.screenWidthDp.toFloat(), it.screenHeightDp.toFloat())
+                    }
                     AnimatedVisibility(
                         visible = playerOpen && currentBook != null,
-                        enter = fadeIn(tween(240)),
-                        exit = fadeOut(tween(200))
+                        enter = if (overBook) fadeIn(tween(BOOK_FADE_MS)) else if (playerMorphs && !wide) EnterTransition.None else fadeIn(tween(240)),
+                        // Shrinking into the mini player, it holds until it
+                        // has all but landed, then fades away over it.
+                        exit = if (minimizing) fadeOut(tween(440, easing = MinimizeFade)) else fadeOut(tween(if (overBook) BOOK_FADE_MS else 200))
                     ) {
                         CompositionLocalProvider(LocalPlayerScope provides this) {
                             currentBook?.let { live ->
@@ -1118,31 +1462,47 @@ fun GlassBookRoot(
                                 // differs only there is the same book to it. 1.0
                                 // rebuilt the whole open player each time.
                                 val book = remember(live.copy(positionMs = 0L, lastPlayedAt = 0L, shelvedAt = 0L)) { live }
+                                PlayerGlass(book.coverPath) {
                                 PlayerScreen(
+                                    artKey = MiniArtKey,
                                     book = book,
                                     isPlaying = isPlaying,
                                     buffering = buffering,
                                     position = position,
                                     durationMs = durationMs.takeIf { it > 0 } ?: book.durationMs,
                                     speed = speed,
-                                    skipSeconds = skipSeconds,
-                                    shakeToRestart = shakeToRestart,
-                                    skipSilence = skipSilence,
-                                    voiceBoost = voiceBoost,
                                     onPlayPause = player::togglePlayPause,
                                     onSeekTo = player::seekTo,
                                     onSkip = player::skip,
                                     onChapterStep = player::stepChapter,
+                                    skipSeconds = skipSeconds,
                                     onSpeedChange = player::setSpeed,
+                                    onHoldFast = player::holdFast,
+                                    shakeToRestart = shakeToRestart,
+                                    skipSilence = skipSilence,
+                                    voiceBoost = voiceBoost,
                                     onSkipSilenceChange = settings::setSkipSilence,
                                     onVoiceBoostChange = settings::setVoiceBoost,
                                     onShakeToggle = settings::setShakeToRestart,
+                                    onCollapse = { playerOpen = false },
+                                    onMinimize = {
+                                        minimizing = true
+                                        playerOpen = false
+                                    },
+                                    lift = lift,
+                                    fading = overBook,
+                                    onOpenBook = { openPlayingBook(live) },
                                     onAddBookmark = ::addBookmark,
-                                    onPlayBookmark = { mark -> player.seekTo(mark.positionMs) },
-                                    onDeleteBookmark = { mark -> library.removeBookmark(book.id, mark.id) },
+                                    onRenameBookmark = { mark, name -> library.renameBookmark(book.id, mark, name) },
+                                    onRemoveBookmark = { mark -> library.removeBookmark(book.id, mark) },
                                     onMatchOnline = { matchFor = book.id },
-                                    onCollapse = { playerOpen = false }
+                                    waveLine = waveLine,
+                                    simplePlayer = simplePlayer,
+                                    fullCover = fullCover,
+                                    scrubWholeBook = scrubWholeBook,
+                                    hideStatusBar = hideStatusBar
                                 )
+                                }
                             }
                         }
                     }
@@ -1150,23 +1510,34 @@ fun GlassBookRoot(
             }
         }
 
-        // ---------------------------------------------------------------- sheets
-
-        bookMenu?.let { item ->
-            StoreBookMenu(
-                book = item,
-                saved = item.key in wantedKeys,
-                onToggleWant = {
-                    bookMenu = null
-                    toggleWant(item)
-                },
-                onNotInterested = {
-                    bookMenu = null
-                    notInterested(item)
-                },
-                onDismiss = { bookMenu = null }
+            // At the top, clear of the mini player, and over the player too.
+            ToastHost(
+                state = toast,
+                // The page's glass only where the page is what's behind it.
+                backdrop = if (liquidLook != null && !playerOpen) liquidBackdrop else null,
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
+
+        // ---------------------------------------------------------------- sheets
+
+        StoreBookMenu(
+            book = bookMenu,
+            isSaved = { it.key in wantedKeys },
+            onOpen = {
+                bookMenu = null
+                openStore(it)
+            },
+            onToggleWant = {
+                bookMenu = null
+                toggleWant(it)
+            },
+            onNotInterested = {
+                bookMenu = null
+                notInterested(it)
+            },
+            onDismiss = { bookMenu = null }
+        )
 
         LibraryMenuSheet(
             menu = libraryMenu,
@@ -1183,23 +1554,7 @@ fun GlassBookRoot(
                 }
             },
             onUngrouped = { },
-            onRemoveBook = { pendingRemoval = it },
-            art = app.collectionArt,
-            onMatch = { matchFor = it.id },
-            onBookCover = { book, uri ->
-                scope.launch {
-                    val path = withContext(Dispatchers.IO) { app.covers.saveFromPhoto(context, book.id, uri) }
-                    if (path == null) {
-                        toast.show(text = tr("Couldn't use that picture"), icon = Icons.Outlined.Image)
-                        return@launch
-                    }
-                    val latest = library.get(book.id) ?: return@launch
-                    val updated = latest.copy(coverPath = path)
-                    library.update(updated)
-                    player.refreshMetadata(updated)
-                    toast.show(tr("Cover set"), updated.coverPath)
-                }
-            }
+            art = app.collectionArt
         )
 
         if (goalOpen) {
@@ -1208,47 +1563,18 @@ fun GlassBookRoot(
                 stats = remember(days, dailyGoal) { app.stats.goal(dailyGoal, days) },
                 goalMinutes = dailyGoal,
                 onChoose = settings::setDailyGoal,
-                onDismiss = { goalOpen = false }
-            )
-        }
-
-        if (historyOpen) {
-            HistorySheet(
-                books = allBooks,
-                onOpen = ::openBook,
-                onDismiss = { historyOpen = false },
-                stats = app.stats
-            )
-        }
-
-        listenMenu?.let { held ->
-            // Fresh from the library, so the sheet shows where the book is now.
-            val book = allBooks.firstOrNull { it.id == held.id } ?: held
-            ListenNowMenu(
-                book = book,
-                onFinished = {
-                    listenMenu = null
-                    // The loaded book is moved to its end in the player too,
-                    // or the player's next save would put its place back.
-                    if (book.id == currentBook?.id && book.durationMs > 0L) player.seekTo(book.durationMs)
-                    library.markFinished(book.id)
-                    toast.show(tr("Marked as finished"), book.coverPath, Icons.Filled.Check)
-                },
-                onRemove = {
-                    listenMenu = null
-                    library.shelve(book.id)
-                    toast.show(tr("Removed from Continue Listening"), book.coverPath, Icons.Filled.PlaylistRemove)
-                },
-                onDismiss = { listenMenu = null }
+                onDismiss = { goalOpen = false },
+                showStreak = showStreak,
+                onShowStreak = settings::setShowStreak
             )
         }
 
         pendingRemoval?.let { book ->
             val account by app.account.state.collectAsStateWithLifecycle()
             fun remove() {
-                pendingRemoval = null
                 player.forget(book.id)
                 app.covers.delete(book.coverPath)
+                app.ownCovers.forget(book.id)
                 library.remove(book.id)
                 // A book from Drive: what this phone kept of it goes too.
                 if (book.fromDrive) com.glassbook.app.player.DriveMedia.removeDownload(book)
@@ -1270,30 +1596,33 @@ fun GlassBookRoot(
             )
         }
 
-        if (updateSheetOpen) {
-            UpdateSheet(updater = updater, onDismiss = { updateSheetOpen = false })
-        }
+        UpdateTray(
+            updater = updater,
+            expanded = updateSheetOpen,
+            anchor = updateFrom,
+            onDismiss = { updateSheetOpen = false }
+        )
 
-        if (addSourceOpen) {
-            AddSourceSheet(
-                folders = folders,
-                checking = refreshing,
-                upToDate = foldersUpToDate,
-                onCheckFolders = ::rescanFolders,
-                onPickFiles = {
-                    addSourceOpen = false
-                    filePicker.launch(arrayOf("audio/*", "application/octet-stream", "video/mp4"))
-                },
-                onPickFolder = {
-                    addSourceOpen = false
-                    treePicker.launch(null)
-                },
-                onDismiss = {
-                    addSourceOpen = false
-                    foldersUpToDate = false
-                }
-            )
-        }
+        AddBooksTray(
+            expanded = addSourceOpen,
+            anchor = addFrom,
+            folders = folders,
+            checking = refreshing,
+            upToDate = foldersUpToDate,
+            onCheckFolders = ::rescanFolders,
+            onPickFiles = {
+                addSourceOpen = false
+                filePicker.launch(arrayOf("audio/*", "application/octet-stream", "video/mp4"))
+            },
+            onPickFolder = {
+                addSourceOpen = false
+                treePicker.launch(null)
+            },
+            onDismiss = {
+                addSourceOpen = false
+                foldersUpToDate = false
+            }
+        )
 
         if (pendingFiles.isNotEmpty()) {
             val files = pendingFiles
@@ -1311,7 +1640,7 @@ fun GlassBookRoot(
                     pendingFiles = emptyList()
                     scope.launch {
                         importing = true
-                        importLabel = "Reading ${files.size} files"
+                        importLabel = tr("Reading {0} files", files.size)
                         val added = store(
                             Importer.importAsOneBook(context, files) { done, total -> importLabel = tr("Reading {0} of {1}", done, total) }
                         )
@@ -1337,7 +1666,7 @@ fun GlassBookRoot(
                             if (choices[index] == true) {
                                 store(
                                     Importer.importAsOneBook(context, candidate.uris, candidate.folderName) { done, total ->
-                                        importLabel = "${candidate.folderName}, $done of $total"
+                                        importLabel = tr("{0}, {1} of {2}", candidate.folderName, done, total)
                                     }
                                 )?.let { added += it }
                             } else {
@@ -1371,19 +1700,27 @@ fun GlassBookRoot(
          * install, with no books, from someone updating, who sees only the
          * Google and support steps).
          */
+        // The tour, once, to someone whose library is still empty; or again
+        // from Settings. Someone updating has books, and goes straight in.
         val introSeen by settings.introSeen.collectAsStateWithLifecycle()
-        var introUpdateOnly by remember { mutableStateOf<Boolean?>(null) }
         LaunchedEffect(introSeen, loaded) {
-            if (!introSeen && loaded && introUpdateOnly == null) introUpdateOnly = allBooks.isNotEmpty()
+            if (!introSeen && loaded && allBooks.isNotEmpty() && !tourOn) settings.setIntroSeen(true)
+            else if (!introSeen && loaded) tourOn = true
         }
         androidx.compose.animation.AnimatedVisibility(
-            visible = opened && !introSeen && introUpdateOnly != null,
-            enter = androidx.compose.animation.fadeIn(tween(400)),
-            exit = androidx.compose.animation.fadeOut(tween(300))
+            visible = opened && (tourAgain || (tourOn && !introSeen)),
+            enter = androidx.compose.animation.fadeIn(tween(240)),
+            exit = androidx.compose.animation.fadeOut(tween(260))
         ) {
             Onboarding(
-                updateOnly = introUpdateOnly == true,
-                onDone = { settings.setIntroSeen(true) }
+                onDone = {
+                    tourAgain = false
+                    tourOn = false
+                    settings.setIntroSeen(true)
+                },
+                // The phone's own picker opens over the tour, which waits under it.
+                onPickFolder = { treePicker.launch(null) },
+                onPickFiles = { filePicker.launch(arrayOf("audio/*", "application/octet-stream", "video/mp4")) }
             )
         }
 
@@ -1392,7 +1729,6 @@ fun GlassBookRoot(
                 book = book,
                 onSearch = { Audnexus.search(it) },
                 onApply = { match ->
-                    matchFor = null
                     scope.launch {
                         val updated = app.matcher.apply(library.get(book.id) ?: book, match)
                         toast.show(tr("Matched"), updated.coverPath)
@@ -1409,7 +1745,7 @@ fun GlassBookRoot(
      * give it one, innermost first.
      */
     BackHandler(enabled = playerOpen) { playerOpen = false }
-    BackHandler(enabled = !playerOpen && !stacks[tab].isNullOrEmpty()) { pop() }
+    BackHandler(enabled = !playerOpen && !stacks[tab].isNullOrEmpty()) { leave() }
     BackHandler(enabled = !playerOpen && stacks[tab].isNullOrEmpty() && tab != Tab.LISTEN_NOW) { tab = Tab.LISTEN_NOW }
 }
 
@@ -1432,8 +1768,32 @@ private fun docKey(uri: String): String = runCatching {
     "${parsed.authority}:${DocumentsContract.getDocumentId(parsed)}"
 }.getOrDefault(uri)
 
+/** The tab the player's book's page was opened over, and whose page it is. */
+private class UnderPlayer(val book: String, val tab: Tab)
+
+/** How long the player takes to turn into its book's page, and back. */
+private const val BOOK_FADE_MS = 360
+
+/** The cover goes to [to] while the player fades. */
+private suspend fun CoverBetween.go(to: Float) =
+    androidx.compose.animation.core.animate(at.floatValue, to, animationSpec = tween(BOOK_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { v, _ -> at.floatValue = v }
+
+/** The bubble taking what's landed in it: it gives with a push, and comes back. */
+private suspend fun Animatable<Float, androidx.compose.animation.core.AnimationVector1D>.bounce() {
+    animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 420f, visibilityThreshold = Motion.FINE), initialVelocity = 2.4f)
+}
+
+/** How long the player takes to be small enough for the bubble to feel it. */
+private const val BUBBLE_CATCH_MS = 230L
+
 /** The bottom strip the bar sits in, and the mini player card above it. */
 private val TabBarStripHeight = 76.dp
+/** The closing player's fade: none for the first half, while it lands, then away. */
+private val MinimizeFade = androidx.compose.animation.core.Easing { f ->
+    val t = ((f - 0.5f) / 0.5f).coerceIn(0f, 1f)
+    t * t * (3f - 2f * t)
+}
+
 private val MiniPlayerHeight = 76.dp
 
 /** The five tabs, in Tab's order, with the 1.0 glyphs in every look (see LiquidIcons). */
@@ -1466,7 +1826,7 @@ private fun LiquidChromeHost(
     accessory: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth().chromeBehindPlayer(LocalConfiguration.current.screenHeightDp.dp)) {
         BottomGlassFade(
             hazeState = hazeState,
             pageColor = MaterialTheme.colorScheme.background,

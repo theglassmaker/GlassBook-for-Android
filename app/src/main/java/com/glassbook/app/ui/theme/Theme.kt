@@ -6,6 +6,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -72,6 +74,16 @@ private fun darkScheme(
 private val DarkScheme = darkScheme(
     DarkGround0, DarkGround1, DarkGround2, DarkGround3, DarkGround4, DarkGround5,
     lowest = Color(0xFF101013)
+)
+
+/**
+ * AMOLED Black (2.5): the page on pure black, so an OLED screen switches those
+ * pixels off, with each raised surface a step above it so cards, sheets and
+ * menus still read as layers.
+ */
+private val BlackScheme = darkScheme(
+    Color(0xFF000000), Color(0xFF0D0D10), Color(0xFF141417), Color(0xFF1C1C20), Color(0xFF26262B), Color(0xFF3A3A42),
+    lowest = Color(0xFF000000)
 )
 
 private val LightScheme = lightColorScheme(
@@ -208,17 +220,6 @@ private fun seaScheme(t: com.glassbook.app.ui.seaglass.SeaTokens, accent: Color)
         )
     }
 
-@Composable
-fun isDarkScheme(): Boolean = LocalIsDark.current
-
-/** Which scheme a mode resolves to, needed above the theme for color extraction. */
-@Composable
-fun com.glassbook.app.data.ThemeMode.resolvesDark(): Boolean = when (this) {
-    com.glassbook.app.data.ThemeMode.LIGHT -> false
-    com.glassbook.app.data.ThemeMode.DARK -> true
-    com.glassbook.app.data.ThemeMode.SYSTEM -> isSystemInDarkTheme()
-}
-
 /** True when the *in-app* theme setting resolves to dark, not the system's. */
 val LocalIsDark = compositionLocalOf { true }
 
@@ -232,6 +233,8 @@ fun GlassBookTheme(
     showAccent: Color? = null,
     /** Original, Sea Glass or Glass (Settings > Appearance, on the phone and the TV). */
     look: com.glassbook.app.data.Look = com.glassbook.app.data.Look.ORIGINAL,
+    /** Dark mode on pure black (Settings > Appearance > AMOLED Black). Glass is black already. */
+    black: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val dark = when (themeMode) {
@@ -239,8 +242,49 @@ fun GlassBookTheme(
         com.glassbook.app.data.ThemeMode.LIGHT -> false
         com.glassbook.app.data.ThemeMode.DARK -> true
     }
+    LookTheme(dark, showAccent, look, black) {
+        val ground = MaterialTheme.colorScheme.background
+        // Each look has its own bounce (Motion).
+        SideEffect {
+            com.glassbook.app.ui.Motion.bounce = when (look) {
+                com.glassbook.app.data.Look.LIQUID_GLASS -> 1f
+                com.glassbook.app.data.Look.ORIGINAL -> 0.55f
+                com.glassbook.app.data.Look.SEA_GLASS -> 0f
+            }
+        }
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            BarIconsFollow(dark)
+            SideEffect {
+                val window = (view.context as Activity).window
+                // The window behind the app is the page's ground (lesson: window
+                // colors equal grounds). The resources hold the Original look's,
+                // for the launch screen; Sea Glass repaints it once it's running.
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ground.toArgb()))
+            }
+        }
+        content()
+    }
+}
 
-    val base = if (dark) DarkScheme else LightScheme
+/**
+ * [look] itself, by day or at night: its colors in [showAccent], its type, its
+ * glass. Only that, and nothing outside what's in it, so there can be one
+ * inside another (Settings' little phones).
+ */
+@Composable
+internal fun LookTheme(
+    dark: Boolean,
+    showAccent: Color?,
+    look: com.glassbook.app.data.Look,
+    black: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val base = when {
+        !dark -> LightScheme
+        black -> BlackScheme
+        else -> DarkScheme
+    }
 
     /*
      * The player's accent is clamped for the player's ground, which is dark
@@ -268,54 +312,41 @@ fun GlassBookTheme(
     // (GlassBook's orange, the cover's, or the one picked).
     val seaGlass = look == com.glassbook.app.data.Look.SEA_GLASS
     val seaTokens = if (seaGlass) {
-        androidx.compose.runtime.remember(dark, showAccent) {
-            com.glassbook.app.ui.seaglass.seaTokens(dark, showAccent ?: if (dark) AccentOrange else AccentOrangeLight)
+        androidx.compose.runtime.remember(dark, showAccent, black) {
+            com.glassbook.app.ui.seaglass.seaTokens(dark, showAccent ?: if (dark) AccentOrange else AccentOrangeLight, black)
         }
     } else {
         null
     }
-    // Liquid Glass: Apple's grounds and labels, Inter, and the accent as it is
+    // Material Glass: Google Sans, and every color a tone of the accent
     // (GlassBook's orange, the cover's, or the one picked).
     val liquidTokens = if (look == com.glassbook.app.data.Look.LIQUID_GLASS) {
         val accent = tinted ?: if (dark) AccentOrange else AccentOrangeLight
-        androidx.compose.runtime.remember(dark, accent) { com.glassbook.app.ui.liquid.liquidTokens(dark, accent) }
+        androidx.compose.runtime.remember(dark, accent, black) { com.glassbook.app.ui.liquid.liquidTokens(dark, accent, black) }
     } else {
         null
     }
     val finalScheme = when {
         // The accent is the brand glass's ink, so a button in it sits with the glass.
-        seaTokens != null -> seaScheme(seaTokens, accent = if (dark) seaTokens.brand.edge else seaTokens.brand.ink)
+        seaTokens != null -> seaScheme(seaTokens, accent = if (dark) seaTokens.brand.edge else seaTokens.brand.ink).let { s ->
+            if (dark && black) s.copy(surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF080D0C)) else s
+        }
         liquidTokens != null -> androidx.compose.runtime.remember(liquidTokens) { com.glassbook.app.ui.liquid.liquidScheme(liquidTokens) }
         else -> scheme
     }
 
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as Activity).window
-            // Bars follow the in-app theme, not the system's.
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-            // The window behind the app is the page's ground (lesson: window
-            // colors equal grounds). The resources hold the Original look's,
-            // for the launch screen; Sea Glass repaints it once it's running.
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(finalScheme.background.toArgb()))
-        }
-    }
-
+    if (seaTokens != null) SeaFaces.ready(androidx.compose.ui.platform.LocalContext.current)
     CompositionLocalProvider(
         LocalIsDark provides dark,
-        LocalBrandAccent provides (if (seaTokens != null) finalScheme.primary else tinted ?: if (dark) AccentOrange else AccentOrangeLight),
+        LocalBrandAccent provides (if (seaTokens != null || liquidTokens != null) finalScheme.primary else tinted ?: if (dark) AccentOrange else AccentOrangeLight),
         com.glassbook.app.ui.seaglass.LocalSea provides seaTokens,
         com.glassbook.app.ui.liquid.LocalLiquid provides liquidTokens
     ) {
-        MaterialTheme(
+        com.glassbook.app.ui.FeltTheme(
             colorScheme = finalScheme,
             typography = when {
                 seaTokens != null -> SeaType
-                liquidTokens != null -> LiquidType
+                liquidTokens != null -> MaterialGlassType
                 else -> GlassType
             },
             content = content
@@ -324,4 +355,71 @@ fun GlassBookTheme(
 }
 
 
+/**
+ * The look that's on, in [accent] instead of the playing cover's color or the
+ * one picked: for a part of the app that has a color of its own (the welcome
+ * tour's orange). Ground, cards, glass and all, not just the buttons.
+ */
+@Composable
+internal fun InAccent(accent: Color, content: @Composable () -> Unit) {
+    val dark = LocalIsDark.current
+    val black = dark && MaterialTheme.colorScheme.background == Color.Black
+    val sea = if (com.glassbook.app.ui.seaglass.LocalSea.current == null) null
+    else androidx.compose.runtime.remember(dark, accent, black) { com.glassbook.app.ui.seaglass.seaTokens(dark, accent, black) }
+    val glass = if (com.glassbook.app.ui.liquid.LocalLiquid.current == null) null
+    else androidx.compose.runtime.remember(dark, accent, black) { com.glassbook.app.ui.liquid.liquidTokens(dark, accent, black) }
+    val scheme = when {
+        sea != null -> seaScheme(sea, accent = if (dark) sea.brand.edge else sea.brand.ink)
+        glass != null -> com.glassbook.app.ui.liquid.liquidScheme(glass)
+        else -> MaterialTheme.colorScheme.copy(
+            primary = accent,
+            secondary = accent,
+            tertiary = accent,
+            surfaceTint = accent,
+            onPrimary = if (accent.luminanceOf() > 0.62f) Color(0xFF101014) else Color.White
+        )
+    }
+    CompositionLocalProvider(
+        LocalBrandAccent provides scheme.primary,
+        com.glassbook.app.ui.seaglass.LocalSea provides sea,
+        com.glassbook.app.ui.liquid.LocalLiquid provides glass
+    ) {
+        com.glassbook.app.ui.FeltTheme(colorScheme = scheme, content = content)
+    }
+}
+
+/**
+ * What the system bars' icons should be over something that covers the page
+ * (the player): dark or not, or null for the page's own. It's asked for here
+ * rather than set on the window: the theme sets it too, every time a cover's
+ * color changes it, and the player lost its icons whenever the next episode
+ * did.
+ */
+internal object BarIcons {
+    var status by androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+    var foot by androidx.compose.runtime.mutableStateOf<Boolean?>(null)
+}
+
+/** Bars follow the in-app theme, not the system's, or what's over the page. */
+@Composable
+private fun BarIconsFollow(dark: Boolean) {
+    val view = LocalView.current
+    val status = BarIcons.status ?: !dark
+    val foot = BarIcons.foot ?: !dark
+    SideEffect {
+        WindowCompat.getInsetsController((view.context as Activity).window, view).apply {
+            isAppearanceLightStatusBars = status
+            isAppearanceLightNavigationBars = foot
+        }
+    }
+}
+
 private fun Color.luminanceOf(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+/** Which scheme a mode resolves to, needed above the theme for color extraction. */
+@Composable
+fun com.glassbook.app.data.ThemeMode.resolvesDark(): Boolean = when (this) {
+    com.glassbook.app.data.ThemeMode.LIGHT -> false
+    com.glassbook.app.data.ThemeMode.DARK -> true
+    com.glassbook.app.data.ThemeMode.SYSTEM -> isSystemInDarkTheme()
+}

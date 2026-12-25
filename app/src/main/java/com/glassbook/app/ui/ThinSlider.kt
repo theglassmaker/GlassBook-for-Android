@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,11 @@ fun ThinSlider(
     var localProgress by remember { mutableStateOf(0f) }
 
     val shown = if (dragging) localProgress else progress.coerceIn(0f, 1f)
+    // Read as they are now, not as the gesture loop first found them: see
+    // WavySlider (1.4, GitHub issue #4).
+    val scrubStart by rememberUpdatedState(onScrubStart)
+    val scrub by rememberUpdatedState(onScrub)
+    val scrubEnd by rememberUpdatedState(onScrubEnd)
 
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) activeHeight else restHeight,
@@ -106,8 +112,8 @@ fun ThinSlider(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         dragging = true
                         localProgress = fractionAt(down.position.x)
-                        onScrubStart()
-                        onScrub(localProgress)
+                        scrubStart()
+                        scrub(localProgress)
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -118,13 +124,13 @@ fun ThinSlider(
                             }
                             if (pointer.positionChanged()) {
                                 localProgress = fractionAt(pointer.position.x)
-                                onScrub(localProgress)
+                                scrub(localProgress)
                                 pointer.consume()
                             }
                         }
 
                         dragging = false
-                        onScrubEnd(localProgress)
+                        scrubEnd(localProgress)
                     }
                 }
         ) {

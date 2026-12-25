@@ -19,13 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +48,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassbook.app.GlassBookApp
 import com.glassbook.app.data.AccountState
 import com.glassbook.app.data.GoogleAuth
-import com.glassbook.app.ui.theme.ErrorRed
 import kotlinx.coroutines.launch
 
 /*
@@ -68,6 +66,8 @@ internal fun AccountCard() {
     val app = context.applicationContext as GlassBookApp
     val account by app.account.state.collectAsStateWithLifecycle()
     var sheetOpen by remember { mutableStateOf(false) }
+    // The account's tray grows out of the card (1.4).
+    val card = rememberMenuAnchor()
     // Signed out, the card first shows what signing in does (Onboarding.kt).
     var introOpen by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
@@ -91,6 +91,7 @@ internal fun AccountCard() {
         Row(
             Modifier
                 .fillMaxWidth()
+                .menuAnchor(card, 22.dp)
                 .clickable {
                     when {
                         account.signedIn && !account.needsSignIn -> sheetOpen = true
@@ -145,14 +146,14 @@ internal fun AccountCard() {
             }
             Spacer(Modifier.width(10.dp))
             if (account.syncing || signingIn) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                Spinner(20.dp, MaterialTheme.colorScheme.primary)
             } else {
                 Chevron()
             }
         }
     }
 
-    if (sheetOpen) AccountSheet(onDismiss = { sheetOpen = false })
+    AccountTray(expanded = sheetOpen, anchor = card, onDismiss = { sheetOpen = false })
     if (introOpen) {
         SyncIntroSheet(
             signingIn = signingIn,
@@ -194,11 +195,11 @@ internal fun DriveGroup() {
         com.glassbook.app.player.DriveMedia.applyRequirements()
     }
 
-    SettingsGroup(tr("GOOGLE DRIVE")) {
+    SettingsGroup(tr("Google Drive")) {
         GroupRow(
             icon = Icons.Outlined.CloudUpload,
             color = Badge.Blue,
-            label = tr("Keep books in Drive"),
+            label = tr("Keep Books in Drive"),
             detail = when {
                 !keep -> null
                 uploads.title != null -> tr("Uploading {0}", uploads.title.orEmpty())
@@ -218,17 +219,7 @@ internal fun DriveGroup() {
                     .padding(start = 62.dp, end = 16.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LinearProgressIndicator(
-                    progress = { uploads.progress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
-                )
+                WorkLine({ uploads.progress }, Modifier.weight(1f))
                 if (uploads.queued > 0) {
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -251,7 +242,7 @@ internal fun DriveGroup() {
         GroupRow(
             icon = Icons.Outlined.Wifi,
             color = Badge.Teal,
-            label = tr("Wi-Fi only"),
+            label = tr("Wi-Fi Only"),
             onClick = { setWifi(!wifiOnly) },
             trailing = { AppSwitch(checked = wifiOnly, onCheckedChange = { setWifi(it) }) }
         )
@@ -303,76 +294,46 @@ private fun Avatar(url: String?, size: Dp) {
     }
 }
 
-/** Signed in: the account, Sync now, and signing out. */
+/**
+ * Signed in: the account, Sync now, and signing out, as a tray like the menus
+ * (1.4; GlassCast 2.4's, and a sheet of its own before). The head is the
+ * account: its photo, its name and, under it, the address and when it last
+ * synced.
+ */
 @Composable
-private fun AccountSheet(onDismiss: () -> Unit) {
+private fun AccountTray(expanded: Boolean, anchor: MenuAnchor, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as GlassBookApp
     val account by app.account.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
-
-    GlassSheet(onDismiss = onDismiss, padded = true) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Avatar(account.photoUrl, 76.dp)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = account.name.ifBlank { account.email },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (account.name.isNotBlank()) {
-                Text(
-                    text = account.email,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            accountStatus(context, account, null)?.let { (text, error) ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.height(22.dp))
-            SheetPillButton(
-                label = if (account.syncing) tr("Syncing…") else tr("Sync now"),
-                icon = Icons.Outlined.Sync,
-                fill = MaterialTheme.colorScheme.primary,
-                ink = MaterialTheme.colorScheme.onPrimary,
-                onClick = {
-                    if (!account.syncing) {
-                        haptics.play(Haptic.Tap)
-                        app.account.syncNow()
-                    }
+    val status = accountStatus(context, account, null)?.first
+    GlassMenu(
+        expanded = expanded,
+        onDismiss = onDismiss,
+        anchor = anchor,
+        content = MenuContent(
+            header = MenuHeader(
+                title = account.name.ifBlank { account.email },
+                subtitle = listOfNotNull(account.email.takeIf { account.name.isNotBlank() }, status).joinToString(" · "),
+                artUrl = account.photoUrl.orEmpty()
+            ),
+            wide = MenuItem(if (account.syncing) tr("Syncing…") else tr("Sync now"), Icons.Outlined.Sync) {
+                if (!account.syncing) {
+                    haptics.play(Haptic.Tap)
+                    app.account.syncNow()
                 }
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = tr("Sign out"),
-                style = MaterialTheme.typography.labelLarge,
-                color = ErrorRed,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable {
+            },
+            groups = listOf(
+                listOf(
+                    MenuItem(tr("Sign out"), Icons.AutoMirrored.Outlined.Logout, destructive = true) {
                         haptics.play(Haptic.ToggleOff)
-                        scope.launch {
-                            app.account.signOut(context)
-                            onDismiss()
-                        }
+                        scope.launch { app.account.signOut(context) }
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
             )
-        }
-    }
+        )
+    )
 }
 
 /**

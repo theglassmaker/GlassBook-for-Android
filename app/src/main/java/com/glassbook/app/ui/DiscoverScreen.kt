@@ -1,19 +1,18 @@
 package com.glassbook.app.ui
 
-import com.glassbook.app.ui.seaglass.seaCoverPool
-import com.glassbook.app.ui.seaglass.rowCard
-import com.glassbook.app.ui.liquid.liquidBackdrop
-import androidx.compose.foundation.ExperimentalFoundationApi
+import com.glassbook.app.ui.liquid.quiet
+import com.glassbook.app.ui.liquid.pagePiece
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowOverflow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,11 +29,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,11 +41,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +61,13 @@ import com.glassbook.app.data.Book
 import com.glassbook.app.data.Catalog
 import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.data.CatalogGenre
-import dev.chrisbanes.haze.HazeState
+import com.glassbook.app.ui.Icon
+import com.glassbook.app.ui.liquid.liquidBackdrop
+import com.glassbook.app.ui.liquid.rememberPageBackdrop
+import com.glassbook.app.ui.seaglass.rowCard
+import com.glassbook.app.ui.seaglass.sea
+import com.glassbook.app.ui.seaglass.seaCoverPool
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -95,10 +101,7 @@ class DiscoverModel {
         private set
     var popularName by mutableStateOf<String?>(null)
         private set
-    var trending by mutableStateOf<List<CatalogBook>?>(null)
-        private set
-    var genres by mutableStateOf<List<CatalogGenre>>(emptyList())
-        private set
+    val genres: List<CatalogGenre> = topGenres()
     var genre by mutableStateOf<CatalogGenre?>(null)
         private set
     var genreBooks by mutableStateOf<List<CatalogBook>?>(null)
@@ -123,9 +126,7 @@ class DiscoverModel {
                 byAuthor = null
                 series = null
                 popular = null
-                if (trending.isNullOrEmpty()) launch { trending = Catalog.trending(limit = 48) }
-                if (genres.isEmpty()) launch { genres = Catalog.genres() }
-                if (genreBooks.isNullOrEmpty()) launch { genreBooks = Catalog.bestSellers(genre?.id, limit = 48) }
+                if (genreBooks.isNullOrEmpty()) launch { genreBooks = Catalog.top(genre?.id) }
 
                 if (seed == null) {
                     because = emptyList()
@@ -162,11 +163,18 @@ class DiscoverModel {
         }
     }
 
+    /** Only the best sellers: what Search on the TV shows before you type. */
+    suspend fun browseOnly() {
+        if (genreBooks.isNullOrEmpty()) genreBooks = Catalog.top(genre?.id)
+    }
+
     suspend fun chooseGenre(choice: CatalogGenre?) {
         if (choice?.id == genre?.id && genreBooks != null) return
         genre = choice
         genreBooks = null
-        genreBooks = Catalog.bestSellers(choice?.id, limit = 48)
+        // Chosen again while this was looking, it's no longer what's wanted.
+        val found = Catalog.top(choice?.id)
+        if (genre?.id == choice?.id) genreBooks = found
     }
 
     /** New picks from what's already loaded. */
@@ -178,7 +186,6 @@ class DiscoverModel {
     /** Offline, then Try again: forget what failed and fetch it all again. */
     fun retry() {
         Catalog.clear()
-        trending = null
         genreBooks = null
         expanded.clear()
         attempt += 1
@@ -186,13 +193,48 @@ class DiscoverModel {
 }
 
 /** One shelf, already filtered: nothing you own, nothing shown higher up. */
-private class Shelf(val key: String, val title: String, val books: List<CatalogBook>?, val shown: Int, val max: Int)
+internal class Shelf(val key: String, val title: String, val books: List<CatalogBook>?, val shown: Int, val max: Int)
 
 /** The list turned [by] places, wrapping round, so new picks come from further down it. */
 private fun <T> List<T>.turned(by: Int): List<T> {
     if (size < 2) return this
     val k = by.mod(size)
     return drop(k) + take(k)
+}
+
+/**
+ * The shelves in page order, each without what you own, what's on your list,
+ * what you're not interested in, or what's already higher up, so the same book
+ * never shows twice. The phone's page and the TV's are made of these.
+ */
+@Composable
+internal fun rememberShelves(model: DiscoverModel, seed: Book?, library: LibraryIndex, wantedKeys: Set<String>, hidden: Set<String>): List<Shelf> {
+    val seedKey = seed?.asin
+    val picks = model.picks
+    return remember(model.because, model.byAuthor, model.series, model.popular, library, seedKey, wantedKeys, hidden, picks) {
+        val seen = HashSet<String>(wantedKeys + hidden)
+        seedKey?.let { seen += it }
+        fun clean(list: List<CatalogBook>?, step: Int) =
+            list?.filter { !library.owns(it) && it.key !in seen }
+                ?.turned(picks * step)
+                ?.filter { seen.add(it.key) }
+        listOf(
+            Shelf("because", "", clean(model.because, 7), shown = 7, max = 19),
+            Shelf("author", seed?.author?.let { tr("More from {0}", it) }.orEmpty(), clean(model.byAuthor, 4), shown = 4, max = 12),
+            Shelf("series", model.seriesName.orEmpty(), clean(model.series, 4), shown = 4, max = 12),
+            Shelf("popular", model.popularName?.let { tr("Popular in {0}", it) }.orEmpty(), clean(model.popular, 4), shown = 4, max = 12)
+            // Trending with readers is gone (1.4): Open Library's list rarely loaded.
+        )
+    }
+}
+
+/** The best sellers under them. They can repeat a book from a shelf above; a book appears once per page. */
+@Composable
+internal fun rememberBrowse(
+    model: DiscoverModel, shelves: List<Shelf>, seed: Book?, library: LibraryIndex, wantedKeys: Set<String>, hidden: Set<String>
+): List<CatalogBook>? = remember(model.genreBooks, library, shelves, hidden, model.picks) {
+    val above = shelves.flatMap { it.books.orEmpty() }.map { it.key }.toSet() + wantedKeys + hidden + listOfNotNull(seed?.asin)
+    model.genreBooks?.filter { !library.owns(it) && it.key !in above }?.turned(model.picks * 8)
 }
 
 /**
@@ -204,10 +246,7 @@ private fun <T> List<T>.turned(by: Int): List<T> {
  *   your books it starts from.
  * - More from the author, the rest of the series, and the best sellers in the
  *   book's own genre.
- * - Trending with readers: what Open Library's readers are shelving this
- *   week (Goodreads closed its API in 2020; Open Library is the open
- *   reading-log site that still publishes this).
- * - Best sellers, overall or by genre.
+ * - Best sellers, overall or by genre, in the order of Apple's chart.
  *
  * Everything scrolls up and down; sections show a few and open with More.
  * The refresh button deals new picks in every section; the bookmark beside
@@ -228,12 +267,13 @@ fun DiscoverScreen(
     onBookMenu: (CatalogBook) -> Unit,
     onOpenWantList: () -> Unit,
     bottomInset: Dp,
-    onOpenStore: (CatalogBook) -> Unit,
-    hazeState: HazeState
+    onOpenStore: (CatalogBook) -> Unit
 ) {
     val listState = rememberLazyListState()
     // Glass: the page, recorded for the bar's buttons to be glass over it.
     val pageGlass = com.glassbook.app.ui.liquid.rememberPageBackdrop(MaterialTheme.colorScheme.background)
+    val pageHaze = rememberPageHaze()
+    OnTabAgain(listState)
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     val collapse = rememberTitleCollapse({ listState.firstVisibleItemIndex }, { listState.firstVisibleItemScrollOffset })
@@ -245,32 +285,8 @@ fun DiscoverScreen(
     LaunchedEffect(model.loadKey(seed)) { model.load(seed) }
 
     val wantedKeys = remember(wanted) { wanted.map { it.key }.toSet() }
-
-    // Shelves in page order, each without what you own, what's on your list,
-    // what you're not interested in, or what's already higher up, so the same
-    // book never shows twice.
-    val seedKey = seed?.asin
-    val picks = model.picks
-    val shelves = remember(model.because, model.byAuthor, model.series, model.popular, model.trending, library, seedKey, wantedKeys, hidden, picks) {
-        val seen = HashSet<String>(wantedKeys + hidden)
-        seedKey?.let { seen += it }
-        fun clean(list: List<CatalogBook>?, step: Int) =
-            list?.filter { !library.owns(it) && it.key !in seen }
-                ?.turned(picks * step)
-                ?.filter { seen.add(it.key) }
-        listOf(
-            Shelf("because", "", clean(model.because, 7), shown = 7, max = 19),
-            Shelf("author", seed?.author?.let { tr("More from {0}", it) }.orEmpty(), clean(model.byAuthor, 4), shown = 4, max = 12),
-            Shelf("series", model.seriesName.orEmpty(), clean(model.series, 4), shown = 4, max = 12),
-            Shelf("popular", model.popularName?.let { tr("Popular in {0}", it) }.orEmpty(), clean(model.popular, 4), shown = 4, max = 12),
-            Shelf("trending", tr("Trending with readers"), clean(model.trending, 4), shown = 4, max = 16)
-        )
-    }
-    // Best sellers can repeat a book from a shelf above; a book appears once per page.
-    val browse = remember(model.genreBooks, library, shelves, hidden, picks) {
-        val above = shelves.flatMap { it.books.orEmpty() }.map { it.key }.toSet() + wantedKeys + hidden + listOfNotNull(seedKey)
-        model.genreBooks?.filter { !library.owns(it) && it.key !in above }?.turned(picks * 8)
-    }
+    val shelves = rememberShelves(model, seed, library, wantedKeys, hidden)
+    val browse = rememberBrowse(model, shelves, seed, library, wantedKeys, hidden)
     val offline = shelves.all { it.books?.isEmpty() == true } && browse?.isEmpty() == true
 
     Box(Modifier.fillMaxSize()) {
@@ -281,7 +297,9 @@ fun DiscoverScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    .followTheme()
                     .fillMaxSize()
+                    .hazeSource(pageHaze)
                     .widthIn(max = ContentMaxWidth)
                     .align(Alignment.TopCenter)
                     .liquidBackdrop(pageGlass),
@@ -289,7 +307,7 @@ fun DiscoverScreen(
             ) {
                 item(key = "header") {
                     Column(Modifier.padding(horizontal = 20.dp)) {
-                        Spacer(Modifier.statusBarsPadding().height(56.dp))
+                        Spacer(Modifier.statusRoomPadding().height(PageTitleTop))
                         Text(
                             text = tr("Discover"),
                             style = MaterialTheme.typography.displaySmall,
@@ -357,7 +375,8 @@ fun DiscoverScreen(
                                     book = lead,
                                     saved = lead.key in wantedKeys,
                                     onOpen = { onOpenStore(lead) },
-                                    onToggleWant = { onToggleWant(lead) }
+                                    onToggleWant = { onToggleWant(lead) },
+                                    onHold = { onBookMenu(lead) }
                                 )
                             }
                             shelfTiles(shelves[0], because.drop(1), columns, model, onOpenStore, wantedKeys, onBookMenu, offset = 1)
@@ -368,7 +387,7 @@ fun DiscoverScreen(
                 // ---- the other shelves ----
                 shelves.drop(1).forEach { shelf ->
                     val books = shelf.books
-                    if (books == null && shelf.key != "series" && shelf.key != "popular" && (seed != null || shelf.key == "trending")) {
+                    if (books == null && shelf.key != "series" && shelf.key != "popular" && seed != null) {
                         item(key = "${shelf.key}-label") {
                             SectionHeader(shelf.title.ifBlank { " " }, Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 10.dp))
                         }
@@ -400,20 +419,43 @@ fun DiscoverScreen(
                     }
                     if (model.genres.isNotEmpty()) {
                         item(key = "genres") {
+                            /*
+                             * Two lines of genres, smaller, with More for the
+                             * rest (1.4): all of them took seven lines, more
+                             * than the books under them on a phone on its side.
+                             */
+                            var allGenres by rememberSaveable { mutableStateOf(false) }
+                            val chip = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             FlowRow(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp)
-                                    .padding(bottom = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(bottom = 16.dp)
+                                    .animateContentSize(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                maxLines = if (allGenres) Int.MAX_VALUE else 2,
+                                overflow = FlowRowOverflow.expandOrCollapseIndicator(
+                                    expandIndicator = {
+                                        Pill(label = tr("More"), contentPadding = chip, onClick = {
+                                            haptics.play(Haptic.Tap)
+                                            allGenres = true
+                                        })
+                                    },
+                                    collapseIndicator = {
+                                        Pill(label = tr("Less"), contentPadding = chip, onClick = {
+                                            haptics.play(Haptic.Tap)
+                                            allGenres = false
+                                        })
+                                    }
+                                )
                             ) {
-                                Pill(label = tr("All"), active = model.genre == null, onClick = {
+                                Pill(label = tr("All"), active = model.genre == null, contentPadding = chip, onClick = {
                                     haptics.play(Haptic.Select)
                                     scope.launch { model.chooseGenre(null) }
                                 })
                                 model.genres.forEach { g ->
-                                    Pill(label = g.name, active = model.genre?.id == g.id, onClick = {
+                                    Pill(label = g.name, active = model.genre?.id == g.id, contentPadding = chip, onClick = {
                                         haptics.play(Haptic.Select)
                                         scope.launch { model.chooseGenre(g) }
                                     })
@@ -439,7 +481,7 @@ fun DiscoverScreen(
         }
 
         TopGlassFade(
-            hazeState = hazeState,
+            hazeState = pageHaze,
             pageColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.align(Alignment.TopCenter),
             active = scrolled
@@ -447,8 +489,8 @@ fun DiscoverScreen(
 
         TopBar(
             title = tr("Discover"),
-            collapse = { collapse.value },
-            backdrop = pageGlass,
+            collapse = collapse,
+            page = pageGlass,
             actions = listOf(
                 BarAction(Icons.Filled.BookmarkBorder, tr("Want to Listen")) {
                     haptics.play(Haptic.Tap)
@@ -512,8 +554,9 @@ private fun baseCount(shelf: Shelf, columns: Int, offset: Int = 0): Int =
 @Composable
 private fun SeedPicker(seeds: List<Book>, selected: Book, onSelect: (Book) -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
+    val glass = com.glassbook.app.ui.liquid.LocalLiquid.current?.tones
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 14.dp)) {
-        SectionLabel(tr("Because you're listening to").uppercase())
+        Caption(tr("Because you're listening to"))
         Spacer(Modifier.height(4.dp))
         val sea = com.glassbook.app.ui.seaglass.LocalSea.current != null
         Text(
@@ -537,12 +580,16 @@ private fun SeedPicker(seeds: List<Book>, selected: Book, onSelect: (Book) -> Un
                                 scaleY = s
                                 alpha = if (chosen) 1f else 0.6f
                             }
-                            .border(2.5.dp, if (chosen) accent else accent.copy(alpha = 0f), RoundedCornerShape(13.dp))
-                            .clip(RoundedCornerShape(13.dp))
+                            // Material Glass: the chosen one lies on a piece of it.
+                            .then(
+                                if (glass == null) Modifier.border(2.5.dp, if (chosen) accent else accent.copy(alpha = 0f), RoundedCornerShape(13.dp))
+                                else if (chosen) Modifier.pagePiece(glass.quiet(), 15.dp) else Modifier
+                            )
+                            .clip(RoundedCornerShape(if (glass == null) 13.dp else 15.dp))
                             .clickable { onSelect(book) }
-                            .padding(4.dp)
+                            .padding(if (glass == null) 4.dp else 6.dp)
                     ) {
-                        Artwork(path = book.coverPath, sizeDp = 48.dp, corner = 9.dp)
+                        Artwork(url = book.coverPath, sizeDp = 48.dp, corner = 9.dp)
                     }
                 }
             }
@@ -555,49 +602,63 @@ private fun SeedPicker(seeds: List<Book>, selected: Book, onSelect: (Book) -> Un
  * cover's blur behind it, the cover, the title, author, narrator, rating and
  * length, the sample button, and a ribbon button for Want to Listen.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FeaturedBook(book: CatalogBook, saved: Boolean, onOpen: () -> Unit, onToggleWant: () -> Unit) {
+private fun FeaturedBook(
+    book: CatalogBook,
+    saved: Boolean,
+    onOpen: () -> Unit,
+    onToggleWant: () -> Unit,
+    /** Held, the card lifts and the book's tray grows out of it (1.4), as every cover's does. */
+    onHold: (() -> Unit)? = null
+) {
     // Text colors from what's actually under the text: in 0.7 light mode put
     // dark text on The Wax Child's black blur.
-    // Sea Glass and Glass: a paper or frosted card with the cover's color
-    // washed in, and the theme's ink.
-    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || com.glassbook.app.ui.liquid.LocalLiquid.current != null
-    val colors = rememberArtworkColors(book.coverUrl)
+    // Sea Glass and Material Glass: a card with the cover's color in it, and
+    // the theme's ink, as Listen Now's big one is.
+    val glass = com.glassbook.app.ui.liquid.LocalLiquid.current?.tones
+    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || glass != null
+    val colors = rememberFadingColors(book.coverUrl)
     val coverInk = rememberCardInk(book.coverUrl)
     val scheme = MaterialTheme.colorScheme
     val ink = if (glassLook) coverInk.copy(
         ground = scheme.background,
         content = scheme.onSurface,
         contentVariant = scheme.onSurfaceVariant,
-        accent = colors.accent,
-        onAccent = colors.onAccent
+        accent = if (glass != null) scheme.primary else colors.accent,
+        onAccent = if (glass != null) scheme.onPrimary else colors.onAccent
     ) else coverInk
     val haptics = rememberHaptics()
     val flight = storeSlotKey(book, "lead")
+    val card = rememberMenuAnchor()
     Box(
         Modifier
             .padding(horizontal = 20.dp)
             .padding(bottom = 18.dp)
             .fillMaxWidth()
+            .menuAnchor(card, 28.dp)
             .then(
-                if (glassLook) Modifier.rowCard(colors.meshAccent, 28.dp)
+                if (glass != null) groupedRow(rowColor(colors), playing = false, first = true, last = true) ?: Modifier
+                else if (glassLook) Modifier.rowCard(colors.meshAccent, 28.dp)
                 else Modifier
                     .clip(RoundedCornerShape(28.dp))
                     .background(ink.ground)
             )
-            .combinedClickable(onClick = {
-                CoverFlight.key = flight
-                onOpen()
-            })
+            .holdForMenu(
+                card,
+                onClick = {
+                    CoverFlight.key = flight
+                    onOpen()
+                },
+                onHold = onHold
+            )
     ) {
         if (!glassLook) {
-            ArtworkBackdrop(path = book.coverUrl, modifier = Modifier.matchParentSize(), fade = false)
+            ArtworkBackdrop(url = book.coverUrl, modifier = Modifier.matchParentSize(), fade = false)
             Box(Modifier.matchParentSize().background(ink.veil))
         }
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Artwork(
-                path = book.coverUrl,
+                url = book.coverUrl,
                 sizeDp = 140.dp,
                 corner = 18.dp,
                 modifier = Modifier
@@ -619,7 +680,7 @@ private fun FeaturedBook(book: CatalogBook, saved: Boolean, onOpen: () -> Unit, 
                     text = book.author,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (glassLook) ink.content else ink.accent,
+                    color = if (glassLook && glass == null) ink.content else ink.accent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -637,13 +698,12 @@ private fun FeaturedBook(book: CatalogBook, saved: Boolean, onOpen: () -> Unit, 
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     book.sampleUrl?.let { url ->
-                        SampleButton(url = url, diameter = 44.dp, fill = ink.accent, glyph = ink.onAccent)
+                        SampleButton(url = url, diameter = 46.dp, fill = ink.accent, glyph = ink.onAccent, kind = ButtonGlass.Filled)
                     }
                     Box(
                         Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(ink.content.copy(alpha = 0.12f))
+                            .size(46.dp)
+                            .buttonGlass(ink.content.copy(alpha = 0.12f), CircleShape, ButtonGlass.Quiet)
                             .clickable {
                                 haptics.play(if (saved) Haptic.ToggleOff else Haptic.ToggleOn)
                                 onToggleWant()
@@ -653,7 +713,7 @@ private fun FeaturedBook(book: CatalogBook, saved: Boolean, onOpen: () -> Unit, 
                         Icon(
                             imageVector = if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                             contentDescription = if (saved) tr("Remove from Want to Listen") else tr("Want to Listen"),
-                            tint = if (saved) ink.accent else ink.content,
+                            tint = if (glass != null) glass.onContainer else if (saved) ink.accent else ink.content,
                             modifier = Modifier.size(22.dp)
                         )
                     }

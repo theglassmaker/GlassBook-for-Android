@@ -1,5 +1,10 @@
 package com.glassbook.app.data
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,6 +33,8 @@ data class CatalogBook(
     val series: String? = null,
     val seriesAsin: String? = null,
     val releaseYear: Int? = null,
+    /** False for one that can be ordered and isn't out yet. */
+    val released: Boolean = true,
     val categoryId: String? = null,
     val categoryName: String? = null,
     /** Readers who have it on Open Library's shelves, for picks from there. */
@@ -59,17 +66,13 @@ fun normalizedTitle(text: String): String =
  * (`/sims`), an author's books, best sellers, and genres. Each product comes
  * with a sample, a short MP3 the app can play.
  *
- * Open Library's trending list stands in for "what other readers are
- * reading": Goodreads closed its public API in 2020, and Open Library is the
- * open reading-log site that still publishes what its readers are shelving.
- *
  * Everything is cached in memory for half an hour, so going back and forth
  * between tabs doesn't refetch or flash placeholders.
  */
 object Catalog {
 
     private const val AUDIBLE = "https://api.audible.com/1.0/catalog"
-    private const val UA = "GlassBook/1.3 (Android)"
+    private const val UA = "GlassBook/1.5 (Android)"
     private const val TTL_MS = 30 * 60 * 1000L
 
     // Response groups differ by endpoint, and an unknown one is an error, so each call names its own.
@@ -103,16 +106,20 @@ object Catalog {
             products("$AUDIBLE/products?keywords=${query.encode()}&num_results=$limit&products_sort_by=Relevance&response_groups=$LIST_GROUPS&image_sizes=500")
         }.orEmpty()
 
+    /** What's in the cache under [key]; null if there's nothing, or it's old. */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> kept(key: String): T? = synchronized(cache) {
+        cache[key]?.takeIf { System.currentTimeMillis() - it.at < TTL_MS }?.value as T?
+    }
+
     /** A search already made, from the cache only; null if it hasn't been. */
     fun cachedSearch(query: String, limit: Int = 24): List<CatalogBook>? {
         val q = query.trim()
-        if (q.length < 2) return emptyList()
-        synchronized(cache) {
-            val entry = cache["search:$q:$limit"] ?: return null
-            @Suppress("UNCHECKED_CAST")
-            return (entry.value as? List<CatalogBook>)?.takeIf { System.currentTimeMillis() - entry.at < TTL_MS }
-        }
+        return if (q.length < 2) emptyList() else kept("search:$q:$limit")
     }
+
+    /** The same for [top]. */
+    fun cachedTop(genreId: String? = null): List<CatalogBook>? = kept("top:${genreId.orEmpty()}")
 
     /** One book, with its category and series. */
     suspend fun product(asin: String): CatalogBook? = cached("product:$asin") {
@@ -138,25 +145,64 @@ object Catalog {
             products("$AUDIBLE/products?author=${author.encode()}&num_results=$limit&products_sort_by=BestSellers&response_groups=$LIST_GROUPS&image_sizes=500")
         }.orEmpty()
 
-    /** The best sellers, overall or in one genre. */
-    suspend fun bestSellers(categoryId: String? = null, limit: Int = 24): List<CatalogBook> =
-        cached("best:${categoryId.orEmpty()}:$limit") {
-            val category = categoryId?.let { "&category_id=$it" }.orEmpty()
-            products("$AUDIBLE/products?products_sort_by=BestSellers&num_results=$limit$category&response_groups=$LIST_GROUPS&image_sizes=500")
+    /** What sells best in one of the catalog's categories. The ones that can only be ordered so far are left out, as long as that leaves any. */
+    suspend fun bestSellers(categoryId: String, limit: Int = 24): List<CatalogBook> =
+        cached("best:$categoryId:$limit") {
+            products("$AUDIBLE/products?products_sort_by=BestSellers&num_results=$limit&category_id=$categoryId&response_groups=$LIST_GROUPS&image_sizes=500")
+                ?.let { all -> all.filter { it.released }.ifEmpty { all } }
         }.orEmpty()
 
-    /** Audible's top-level genres. */
-    suspend fun genres(): List<CatalogGenre> = cached("genres") {
+    /**
+     * What's selling best, overall or in one genre (topGenres), in order (1.5).
+     *
+     * The order is Apple's audiobook chart. The catalog's own best sellers,
+     * when they aren't of one category, are mostly books that aren't out for
+     * months. Each is then looked up in the catalog, for its sample, its
+     * rating and its page; one that isn't there is shown as the chart has it.
+     */
+    suspend fun top(genreId: String? = null): List<CatalogBook> = cached("top:${genreId.orEmpty()}") {
         withContext(Dispatchers.IO) {
-            val array = getJson("$AUDIBLE/categories?root=Genres")?.optJSONArray("categories") ?: return@withContext null
-            (0 until array.length()).mapNotNull { i ->
-                val c = array.optJSONObject(i) ?: return@mapNotNull null
-                val id = c.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
-                val name = c.optString("name").trim().ifBlank { return@mapNotNull null }
-                CatalogGenre(id, name)
-            }.takeIf { it.isNotEmpty() }
+            val genre = genreId?.let { "genre=$it/" }.orEmpty()
+            val chart = getJson("https://itunes.apple.com/us/rss/topaudiobooks/limit=$TOP/${genre}json")
+                ?.optJSONObject("feed")?.optJSONArray("entry") ?: return@withContext null
+            val gate = Semaphore(6)
+            coroutineScope {
+                (0 until chart.length()).mapNotNull { chart.optJSONObject(it)?.let(::parseRanked) }
+                    .map { book -> async { gate.withPermit { editionOf(book) } } }
+                    .awaitAll()
+            }.distinctBy { it.key }
         }
     }.orEmpty()
+
+    private const val TOP = 32
+
+    /** A line of the chart: "Dune: Book One (Unabridged)", by someone, with a cover. */
+    private fun parseRanked(p: JSONObject): CatalogBook? {
+        fun label(key: String) = p.optJSONObject(key)?.optString("label")?.trim().orEmpty()
+        val name = label("im:name").replace(Regex("\\s*\\((Una|A)bridged\\)"), "").trim().ifEmpty { return null }
+        val images = p.optJSONArray("im:image")
+        return CatalogBook(
+            asin = null,
+            title = name.substringBefore(": ").trim(),
+            subtitle = name.substringAfter(": ", "").nullIfBlank(),
+            authors = label("im:artist").split(", ", " & ").map { it.trim() }.filter { it.isNotEmpty() },
+            // It names a small one; the size is part of the address.
+            coverUrl = images?.optJSONObject(images.length() - 1)?.optString("label")?.nullIfBlank()?.replace(Regex("/\\d+x\\d+bb\\.\\w+$"), "/600x600bb.jpg"),
+            releaseYear = label("im:releaseDate").take(4).toIntOrNull()
+        )
+    }
+
+    /** [book] as the catalog has it: the same title, by the same author if there's one, or a title that begins the same. */
+    private suspend fun editionOf(book: CatalogBook): CatalogBook {
+        val wanted = normalizedTitle(book.title)
+        if (wanted.isEmpty()) return book
+        val found = products("$AUDIBLE/products?keywords=${"${book.title} ${book.author}".encode()}&num_results=6&products_sort_by=Relevance&response_groups=$LIST_GROUPS&image_sizes=500").orEmpty()
+        fun surname(b: CatalogBook) = b.author.trim().split(' ').lastOrNull().orEmpty().lowercase()
+        val same = found.filter { normalizedTitle(it.title) == wanted }
+        return same.firstOrNull { surname(it) == surname(book) } ?: same.firstOrNull()
+            ?: found.firstOrNull { val t = normalizedTitle(it.title); t.isNotEmpty() && (t.startsWith(wanted) || wanted.startsWith(t)) && surname(it) == surname(book) }
+            ?: book
+    }
 
     /**
      * The Audible edition of a book known by title and author: a book in your
@@ -224,37 +270,14 @@ object Catalog {
             },
             seriesAsin = series?.optString("asin")?.nullIfBlank(),
             releaseYear = p.optString("release_date").take(4).toIntOrNull(),
+            // "2026-12-25": in the order of the days as they're written.
+            released = p.optString("release_date").take(10).let { it.length < 10 || it <= today() },
             categoryId = genre?.opt("id")?.toString()?.nullIfBlank()?.takeIf { it != "null" },
             categoryName = genre?.optString("name")?.nullIfBlank()
         )
     }
 
-    // ------------------------------------------------------------------ Open Library
-
-    /** What Open Library's readers are shelving this week. */
-    suspend fun trending(limit: Int = 24): List<CatalogBook> = cached("trending:$limit") {
-        withContext(Dispatchers.IO) {
-            val works = getJson("https://openlibrary.org/trending/weekly.json?limit=$limit")
-                ?.optJSONArray("works") ?: return@withContext null
-            (0 until works.length()).mapNotNull { i ->
-                val w = works.optJSONObject(i) ?: return@mapNotNull null
-                val title = w.optString("title").nullIfBlank() ?: return@mapNotNull null
-                val authors = w.optJSONArray("author_name")?.let { a ->
-                    (0 until a.length()).mapNotNull { a.optString(it).nullIfBlank() }
-                }.orEmpty()
-                val coverId = w.optLong("cover_i", 0L)
-                CatalogBook(
-                    asin = null,
-                    title = title,
-                    authors = authors,
-                    coverUrl = if (coverId > 0) "https://covers.openlibrary.org/b/id/$coverId-L.jpg" else null,
-                    releaseYear = w.optInt("first_publish_year", 0).takeIf { it > 0 },
-                    readers = w.optInt("already_read_count", 0) + w.optInt("currently_reading_count", 0) +
-                        w.optInt("want_to_read_count", 0)
-                )
-            }.filter { it.coverUrl != null }.takeIf { it.isNotEmpty() }
-        }
-    }.orEmpty()
+    private fun today(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
 
     // ------------------------------------------------------------------ plumbing
 

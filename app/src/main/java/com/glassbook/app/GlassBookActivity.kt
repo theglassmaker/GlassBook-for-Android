@@ -1,5 +1,7 @@
 package com.glassbook.app
 
+import androidx.compose.ui.graphics.graphicsLayer
+import com.glassbook.app.ui.SplashScreen
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -17,10 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassbook.app.player.SamplePlayer
 import com.glassbook.app.ui.GlassBookRoot
-import com.glassbook.app.ui.LaunchAnimation
-import com.glassbook.app.ui.LocalCoverStore
 import com.glassbook.app.ui.LocalImageStore
-import com.glassbook.app.ui.rememberArtworkPalette
+import com.glassbook.app.ui.rememberArtworkColors
 import com.glassbook.app.ui.theme.GlassBookTheme
 import com.glassbook.app.ui.theme.resolvesDark
 import androidx.lifecycle.lifecycleScope
@@ -50,13 +50,14 @@ class GlassBookActivity : ComponentActivity() {
         // fresh controller gets built.
         app.player.connect()
         lifecycleScope.launch(Dispatchers.IO) { Shortcuts.publish(app, app.player.currentBook.value?.title) }
-        // Sea Glass's shader and Glass's lens compile in the background, so
+        // Sea Glass's shader and Material Glass's compile in the background, so
         // the first piece of glass doesn't wait on them.
         if (app.settings.look.value == com.glassbook.app.data.Look.SEA_GLASS) {
             lifecycleScope.launch(Dispatchers.Default) { com.glassbook.app.ui.seaglass.GlassBody.warm() }
+            lifecycleScope.launch(Dispatchers.IO) { com.glassbook.app.ui.theme.SeaFaces.ready(applicationContext) }
         }
         if (app.settings.look.value == com.glassbook.app.data.Look.LIQUID_GLASS) {
-            lifecycleScope.launch(Dispatchers.Default) { com.glassbook.app.ui.liquid.LensShader.warm() }
+            lifecycleScope.launch(Dispatchers.Default) { com.glassbook.app.ui.liquid.MeltShader.warm() }
         }
 
         setContent {
@@ -65,6 +66,8 @@ class GlassBookActivity : ComponentActivity() {
             val look by app.settings.look.collectAsStateWithLifecycle()
             val customColorOn by app.settings.customColorOn.collectAsStateWithLifecycle()
             val customColor by app.settings.customColor.collectAsStateWithLifecycle()
+            val amoledBlack by app.settings.amoledBlack.collectAsStateWithLifecycle()
+            val simpleMenu by app.settings.simpleMenu.collectAsStateWithLifecycle()
             // Only the playing cover matters up here (Dynamic color). The whole
             // book changes every five seconds while it plays (its saved place),
             // and collecting that redid this level, the theme included, each time.
@@ -76,39 +79,65 @@ class GlassBookActivity : ComponentActivity() {
             var launchDone by remember { mutableStateOf(app.launchAnimationPlayed) }
             var opened by remember { mutableStateOf(app.launchAnimationPlayed) }
 
-            CompositionLocalProvider(LocalCoverStore provides app.covers, LocalImageStore provides app.images) {
+            CompositionLocalProvider(LocalImageStore provides app.images) {
                 // Above the theme, because with Dynamic color on the theme's
                 // accent comes from the playing cover. Called unconditionally
                 // and gated afterwards: inside an if, it would be thrown away
                 // and re-read every time the switch was touched.
-                val dark = themeMode.resolvesDark()
-                val (playing, _) = rememberArtworkPalette(nowCover, dark)
+                // With the weather behind it, the app is light or dark as the sky is.
+                val chosenDark = themeMode.resolvesDark()
+                val background = com.glassbook.app.ui.scenery.rememberBackground(app, chosenDark)
+                val sky = background?.sky
+                val weatherColoring by app.settings.weatherColoring.collectAsStateWithLifecycle()
+                val dark = sky?.dark ?: chosenDark
+                val (playing, _) = rememberArtworkColors(nowCover, dark, com.glassbook.app.ui.theme.AccentOrange)
                 // The cover's accent with Dynamic color on, or the one picked
                 // with Custom color; the theme fits it to the look and mode.
-                val showAccent = playing.accent.takeIf { dynamicColor && nowCover != null }
+                // The sky's comes before both, while the weather's behind it.
+                val showAccent = sky?.takeIf { weatherColoring }?.let { androidx.compose.ui.graphics.Color(it.tint) }
+                    ?: playing.accent.takeIf { dynamicColor && nowCover != null }
                     ?: androidx.compose.ui.graphics.Color(customColor).takeIf { customColorOn }
 
-                GlassBookTheme(themeMode, showAccent, look) {
-                    Box(Modifier.fillMaxSize()) {
-                        GlassBookRoot(
-                            app = app,
-                            opened = opened,
-                            openPlayer = openPlayer.intValue,
-                            shortcut = shortcut.value,
-                            onShortcutHandled = { shortcut.value = null }
-                        )
+                GlassBookTheme(
+                    if (sky == null) themeMode else if (sky.dark) com.glassbook.app.data.ThemeMode.DARK else com.glassbook.app.data.ThemeMode.LIGHT,
+                    showAccent, look, black = amoledBlack && sky == null
+                ) {
+                    CompositionLocalProvider(com.glassbook.app.ui.LocalSimpleMenu provides simpleMenu) {
+                        // The opening's clock: the app comes up to full size inside its ring.
+                        val launchClock = remember { androidx.compose.animation.core.Animatable(0f) }
+                        Box(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier.fillMaxSize().then(
+                                    if (launchDone) Modifier else Modifier.graphicsLayer {
+                                        val k = com.glassbook.app.ui.launchAppScale(launchClock.value)
+                                        scaleX = k
+                                        scaleY = k
+                                    }
+                                )
+                            ) {
+                                GlassBookRoot(
+                                    app = app,
+                                    opened = opened,
+                                    openPlayer = openPlayer.intValue,
+                                    shortcut = shortcut.value,
+                                    onShortcutHandled = { shortcut.value = null },
+                                    background = background
+                                )
+                            }
 
-                        // Last child of the root, so the app underneath has
-                        // already composed, decoded its covers and read its
-                        // colors by the time this leaves.
-                        if (!launchDone) {
-                            LaunchAnimation(
-                                onOpening = { opened = true },
-                                onFinished = {
-                                    launchDone = true
-                                    app.launchAnimationPlayed = true
-                                }
-                            )
+                            // Last child of the root, so the app underneath has
+                            // already composed, decoded its covers and read its
+                            // colors by the time this leaves.
+                            if (!launchDone) {
+                                SplashScreen(
+                                    clock = launchClock,
+                                    onOpening = { opened = true },
+                                    onFinished = {
+                                        launchDone = true
+                                        app.launchAnimationPlayed = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }

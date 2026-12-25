@@ -56,16 +56,35 @@ class BookMatcher(private val app: GlassBookApp) {
 
     /**
      * Applies [match] to [book]: details from Audnexus where it has them,
-     * the catalog's search result otherwise. The file's own chapters are kept
-     * when it has them. Returns the updated book, already saved.
+     * the catalog's search result otherwise. Returns the updated book,
+     * already saved.
+     *
+     * Chapters (1.4, GitHub issue #1). A file's own chapters are always kept.
+     * A file without any takes the match's, unless Settings' Chapters from
+     * matches is off; and the match's chapters are only as good as the
+     * edition, since a different recording of the same book runs to
+     * different times. So chapters that came from an earlier match don't
+     * count as the file's own: matching again takes the new match's
+     * instead, or with the switch off puts back what the file has.
      */
     suspend fun apply(book: Book, match: Audnexus.Match): Book {
         val details = Audnexus.details(match.asin)
-        val chapters = if (book.hasChapters) emptyList() else Audnexus.chapters(match.asin, book.durationMs)
+        val fromMatch = cameFromMatch(book)
+        // What the file has, read again; when it can't be read (a book only in
+        // Drive, a file whose permission has gone), what the book has now,
+        // since an Audible file's own chapters look just like a match's.
+        val own = if (fromMatch) fileChapters(book) ?: book.chapters else book.chapters
+        val chapters = if (app.settings.matchChapters.value && (!book.hasChapters || fromMatch)) {
+            Audnexus.chapters(match.asin, book.durationMs).ifEmpty { own }
+        } else {
+            own
+        }
         val art = (details?.coverUrl ?: match.coverUrl)?.let { Audnexus.downloadBytes(it) }
         val path = art?.let {
             withContext(Dispatchers.IO) {
                 app.covers.delete(book.coverPath)
+                // The match's cover is the book's own from here on.
+                app.ownCovers.forget(book.id)
                 app.covers.save(book.id, it)
             }
         } ?: book.coverPath
@@ -79,11 +98,59 @@ class BookMatcher(private val app: GlassBookApp) {
             asin = match.asin,
             coverPath = path,
             genre = details?.genre ?: latest.genre,
-            chapters = if (latest.hasChapters) latest.chapters else chapters.ifEmpty { latest.chapters }
+            // Unless the chapters changed while this ran (a part added, say),
+            // what was worked out above.
+            chapters = if (latest.chapters == book.chapters) chapters else latest.chapters
         )
         app.library.update(updated)
         app.player.refreshMetadata(updated)
         return updated
+    }
+
+    /**
+     * Whether [book]'s chapters are an earlier match's rather than its
+     * file's: as many chapters, each as long, as the catalog has for the
+     * book it was matched to. Lengths rather than start times, because the
+     * starts move by the publisher's intro depending on the file's length,
+     * which the player can correct after the match. Asked only of a book
+     * matched before, so matching a book for the first time costs nothing
+     * more.
+     */
+    private suspend fun cameFromMatch(book: Book): Boolean {
+        val asin = book.asin?.takeIf { it.isNotBlank() } ?: return false
+        if (!book.hasChapters) return false
+        val theirs = runCatching { Audnexus.chapters(asin, book.durationMs) }.getOrDefault(emptyList())
+        if (theirs.size != book.chapters.size) return false
+        return theirs.zip(book.chapters).all { (a, b) ->
+            abs((a.endMs - a.startMs) - (b.endMs - b.startMs)) <= 1_500L
+        }
+    }
+
+    /**
+     * The chapters [book]'s own files give it, read again the way adding it
+     * did (MetadataReader): one per part for a book in parts; the file's
+     * chapter marks for a single file on the phone, none if it has none.
+     * Null when the file can't be read from here: a book only in Drive, or
+     * one whose file has moved or lost its permission.
+     */
+    private suspend fun fileChapters(book: Book): List<Chapter>? = withContext(Dispatchers.IO) {
+        if (book.sources.size > 1) {
+            var running = 0L
+            return@withContext book.sources.mapIndexed { i, part ->
+                val start = running
+                running += part.durationMs
+                Chapter(index = i, title = part.label, startMs = start, endMs = running)
+            }
+        }
+        if (book.fromDrive) return@withContext null
+        runCatching {
+            val uri = android.net.Uri.parse(book.uri)
+            // Only if it opens: a parser that can't read the file says "no
+            // chapters" rather than failing.
+            app.contentResolver.openInputStream(uri)?.close() ?: return@runCatching null
+            val marks = Mp4Parser.parse(app, uri, book.durationMs).chapters
+            if (marks.isEmpty()) emptyList() else Mp4Parser.fillTextTrackTitles(app, uri, marks)
+        }.getOrNull()
     }
 
     /**

@@ -60,6 +60,9 @@ data class Book(
     /** Started and not finished: what Continue listening shows. */
     val inProgress: Boolean get() = positionMs > 1_000 && progress < 0.99f && shelvedAt <= lastPlayedAt
 
+    /** Heard to the end, however it got there: by listening or by Mark as finished. */
+    val finished: Boolean get() = durationMs > 0 && progress >= 0.99f
+
     /** Where a chapter really ends. The last one's end is only known once the player has measured the file. */
     fun endOf(chapter: Chapter): Long =
         chapter.endMs.takeIf { it > chapter.startMs } ?: durationMs

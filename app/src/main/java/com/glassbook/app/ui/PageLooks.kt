@@ -5,7 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -21,11 +21,12 @@ import com.glassbook.app.ui.seaglass.clearGlass
 import com.glassbook.app.ui.seaglass.drawSeaWash
 
 /**
- * A book's page in Sea Glass (1.0, as GlassCast's show page): paper (or the
- * tide), not the blurred cover. The cover's color stays, as glass: a wash of
- * it at the top of the page, a pool under the cover, and the accent in its
- * ink. Every part of the page reads [colors], so they're swapped here once;
- * in the other looks they're the cover's own.
+ * A book's page in each look. Sea Glass: paper (or the tide), not the blurred
+ * cover. The cover's color stays, as glass: a wash of it at the top of the
+ * page, a pool under the cover, and the accent in its ink. Material Glass:
+ * the page is the color the cover ends in, and what sits on it is the cover's
+ * accent (BookGlass). Every part of the page reads [colors], so they're
+ * swapped here once; in Original they're the cover's own.
  */
 class SeaPage(
     val glass: com.glassbook.app.ui.seaglass.Pigment?,
@@ -35,7 +36,23 @@ class SeaPage(
 
 @Composable
 fun rememberSeaPage(cover: ArtworkColors): SeaPage {
-    val tokens = com.glassbook.app.ui.seaglass.LocalSea.current ?: return SeaPage(null, null, cover)
+    val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
+    if (tokens == null) {
+        val glass = com.glassbook.app.ui.liquid.LocalLiquid.current?.tones ?: return SeaPage(null, null, cover)
+        return SeaPage(
+            null, null,
+            cover.copy(
+                background = glass.surface,
+                wash = glass.wash,
+                elevated = glass.cardHigh,
+                accent = glass.primary,
+                content = glass.onSurface,
+                contentVariant = glass.onSurfaceVariant,
+                divider = glass.outline,
+                card = glass.card
+            )
+        )
+    }
     val glass = com.glassbook.app.ui.seaglass.animatePigment(
         remember(cover.accent, tokens.dark) { com.glassbook.app.ui.seaglass.seaPigment(cover.accent, tokens.dark) }
     )
@@ -51,6 +68,8 @@ fun rememberSeaPage(cover: ArtworkColors): SeaPage {
             content = tokens.ink,
             contentVariant = tokens.muted,
             divider = tokens.hairline,
+            // Paper with a little of the book's color in it.
+            card = androidx.compose.ui.graphics.lerp(tokens.card, glass.body, if (tokens.dark) 0.16f else 0.18f),
             coverBackground = null
         )
     )
@@ -69,7 +88,7 @@ fun Modifier.seaPageWash(page: SeaPage, center: androidx.compose.ui.graphics.dra
 
 /**
  * A round button floating at the top of a page (back, the menu): a pebble of
- * clear glass in Sea Glass, real glass over the page in Glass ([pageGlass],
+ * clear glass in Sea Glass, real glass over the page in Material Glass ([pageGlass],
  * from rememberPageBackdrop), and a dark disc on the cover's blur otherwise.
  */
 @Composable

@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SaveAlt
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,11 +62,11 @@ internal fun BackupGroup() {
         }
     }
 
-    SettingsGroup(tr("BACKUP")) {
+    SettingsGroup(tr("Backup")) {
         GroupRow(
             icon = Icons.Outlined.SaveAlt,
             color = Badge.Green,
-            label = tr("Save a backup file"),
+            label = tr("Save a Backup File"),
             onClick = { runCatching { save.launch(app.backup.fileName()) } },
             trailing = { Chevron() }
         )
@@ -75,7 +74,7 @@ internal fun BackupGroup() {
         GroupRow(
             icon = Icons.Outlined.Restore,
             color = Badge.Orange,
-            label = tr("Restore a backup file"),
+            label = tr("Restore a Backup File"),
             onClick = {
                 runCatching { open.launch(arrayOf("application/json", "application/octet-stream", "text/*")) }
             },
@@ -119,7 +118,7 @@ private fun StatusLines(status: BackupStatus) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape))
+            WorkLine(null, Modifier.fillMaxWidth())
         }
         is BackupStatus.Done, is BackupStatus.Failed -> {
             val error = status is BackupStatus.Failed

@@ -35,7 +35,7 @@ data class AppRelease(
 sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
-    data class UpToDate(val version: String) : UpdateState
+    data class UpToDate(val version: String, val release: AppRelease? = null) : UpdateState
     data class Available(val release: AppRelease) : UpdateState
     data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
     data class ReadyToInstall(val release: AppRelease, val file: File) : UpdateState
@@ -67,7 +67,8 @@ sealed interface UpdateState {
 class AppUpdater(private val context: Context) {
 
     companion object {
-        const val REPO = "anixitea/GlassBook-for-Android"
+        /** GlassBook-for-Android, by its number first, which stays the same whatever it or its owner is called, then by name. */
+        private val REPOS = listOf("repositories/1415016367", "repos/theglassmaker/GlassBook-for-Android")
         private const val CHECK_EVERY_MS = 12L * 60 * 60 * 1000
         private const val KEY_LAST_CHECK = "last_check"
         private const val KEY_DISMISSED = "dismissed_version"
@@ -116,7 +117,7 @@ class AppUpdater(private val context: Context) {
                     }
                     UpdateState.Available(release)
                 }
-                else -> UpdateState.UpToDate(currentVersion)
+                else -> UpdateState.UpToDate(currentVersion, release)
             }
         }
     }
@@ -195,7 +196,18 @@ class AppUpdater(private val context: Context) {
     // ------------------------------------------------------------------ network
 
     private fun fetchLatest(): AppRelease? {
-        val conn = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+        var wrong: Exception? = null
+        for (repo in REPOS) try {
+            fetchLatest(repo)?.let { return it }
+        } catch (e: java.io.IOException) {
+            wrong = e
+        }
+        wrong?.let { throw it }
+        return null
+    }
+
+    private fun fetchLatest(repo: String): AppRelease? {
+        val conn = (URL("https://api.github.com/$repo/releases/latest").openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 10_000
             setRequestProperty("Accept", "application/vnd.github+json")
@@ -209,7 +221,9 @@ class AppUpdater(private val context: Context) {
             val assets = json.optJSONArray("assets") ?: return null
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
-                if (!asset.optString("name").endsWith(".apk", ignoreCase = true)) continue
+                val name = asset.optString("name")
+                // And only its own: another app's would be offered as an update to this one.
+                if (!name.endsWith(".apk", ignoreCase = true) || !name.contains("GlassBook", ignoreCase = true)) continue
                 val digest = asset.optString("digest").takeIf { it.startsWith("sha256:") }
                 return AppRelease(
                     version = version,

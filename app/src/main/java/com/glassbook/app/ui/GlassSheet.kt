@@ -1,29 +1,23 @@
 package com.glassbook.app.ui
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -34,17 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import com.glassbook.app.ui.theme.ErrorRed
 
 /**
  * Every bottom sheet in the app goes through here.
@@ -71,14 +60,26 @@ fun GlassSheet(
      * the icon picker and the color picker into the middle of the sheet.
      */
     padded: Boolean = false,
+    /**
+     * Shaped like the ⋯ menus' tray (1.4, History; GlassCast 2.3's): in from
+     * the sides, the tray's corners, and its content running under the
+     * gesture bar rather than stopping short of it.
+     */
+    tray: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val tallest = (LocalConfiguration.current.screenHeightDp.dp - statusTop - 96.dp).coerceAtLeast(240.dp)
-    // Liquid Glass: Apple's sheet. Larger corners, a lifted light (or
-    // charcoal) pane with the glass's rim of light along its top edge, and
-    // Apple's slim grabber.
+    val statusTop = statusRoom.asPaddingValues().calculateTopPadding()
+    // Material Glass: larger corners, a pane of glass over the app, and a
+    // slim grabber.
     val liquid = com.glassbook.app.ui.liquid.LocalLiquid.current
+    // A tray in Glass floats: in from the foot of the screen as well as the
+    // sides, round at the foot as at the top, as the ⋯ trays are.
+    val floating = tray && liquid != null
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val footGap = if (floating) navBottom + 10.dp else 0.dp
+    // A tray stops well short of the top, so it doesn't crowd the buttons at
+    // the top of the page.
+    val tallest = (LocalConfiguration.current.screenHeightDp.dp - statusTop - (if (tray) 136.dp else 96.dp) - footGap).coerceAtLeast(240.dp)
     // Frosted Glass: the sheet is frosted glass over the app. Its window
     // blurs what's behind it (Android 12+, where the phone allows blurring
     // across windows), and the sheet itself is translucent over that blur.
@@ -89,41 +90,29 @@ fun GlassSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = if (liquid != null) RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp) else BottomSheetDefaults.ExpandedShape,
+        modifier = if (tray) Modifier.padding(start = 12.dp, end = 12.dp, bottom = footGap) else Modifier,
+        contentWindowInsets = if (tray) ({ WindowInsets(0, 0, 0, 0) }) else ({ BottomSheetDefaults.windowInsets }),
+        shape = when {
+            floating -> RoundedCornerShape(32.dp)
+            tray -> RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+            liquid != null -> RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
+            else -> BottomSheetDefaults.ExpandedShape
+        },
         containerColor = if (liquid != null && containerColor == MaterialTheme.colorScheme.surfaceContainer) {
             // The liquid finish: clearer glass over a lighter blur.
             val clear = com.glassbook.app.ui.liquid.GlassFinish.liquid
-            if (liquid.dark) Color(0xFF1C1C1E).copy(alpha = if (frosted) (if (clear) 0.66f else 0.78f) else 1f)
-            else Color.White.copy(alpha = if (frosted) (if (clear) 0.70f else 0.80f) else 1f)
+            // A page in a sheet: the page's own surface with some of the glass's color in it.
+            androidx.compose.ui.graphics.lerp(liquid.tones.surface, liquid.tones.container, if (liquid.dark) 0.45f else 0.40f)
+                .copy(alpha = if (frosted) (if (clear) 0.68f else 0.80f) else 1f)
         } else {
             containerColor
         },
         contentColor = contentColor,
-        // The rim of light rides on the grabber's row, the top of the sheet
-        // itself. It used to be drawn by a modifier on the sheet, which sits
-        // outside the sheet's slide: the rim stayed at the top of the screen
-        // as a white line while the sheet came up under it (2.0).
         dragHandle = if (liquid != null) {
             {
                 androidx.compose.foundation.layout.Box(
                     Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            val r = 34.dp.toPx()
-                            drawRoundRect(
-                                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    0f to Color.White.copy(
-                                        alpha = ((if (liquid.dark) 0.22f else 0.9f) * com.glassbook.app.ui.liquid.PaneFinish.light).coerceAtMost(1f)
-                                    ),
-                                    1f to Color.White.copy(alpha = 0f),
-                                    startY = 0f,
-                                    endY = 30.dp.toPx()
-                                ),
-                                size = androidx.compose.ui.geometry.Size(size.width, size.height + r),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-                            )
-                        },
+                        .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     if (dragHandle != null) {
@@ -132,7 +121,7 @@ fun GlassSheet(
                                 .padding(top = 7.dp, bottom = 10.dp)
                                 .size(width = 36.dp, height = 5.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(liquid.tertiary)
+                                .background(liquid.tones.onContainer.copy(alpha = 0.34f))
                         )
                     }
                 }
@@ -142,23 +131,26 @@ fun GlassSheet(
         }
     ) {
         if (frosted) BlurBehindWindow(radius = if (com.glassbook.app.ui.liquid.GlassFinish.liquid) 18.dp else 28.dp)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = tallest)
-                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .then(
-                    if (padded) {
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp)
-                            .padding(bottom = 32.dp)
-                    } else {
-                        Modifier
-                    }
-                ),
-            content = content
-        )
+        // The picture behind the page (ui/scenery) is behind the page, not in here.
+        androidx.compose.runtime.CompositionLocalProvider(com.glassbook.app.ui.scenery.LocalScenery provides null) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = tallest)
+                    .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .then(
+                        if (padded) {
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(horizontal = 24.dp)
+                                .padding(bottom = 32.dp)
+                        } else {
+                            Modifier
+                        }
+                    ),
+                content = content
+            )
+        }
     }
 }
 
@@ -199,7 +191,7 @@ private fun BlurBehindWindow(radius: androidx.compose.ui.unit.Dp) {
 }
 
 /**
- * "Are you sure?" as a sheet, in the shape of the other menus, instead of a
+ * "Are you sure?" as a panel, like the other menus, instead of a
  * stock dialog: the thing itself at the top (its cover, its name, whose it
  * is), so it's clear which one, then the action in red and Cancel.
  */
@@ -216,157 +208,19 @@ fun ConfirmSheet(
     /** Red for something that removes; the accent for one that adds (restoring a backup). */
     destructive: Boolean = true
 ) {
-    GlassSheet(onDismiss = onDismiss) {
-        Column(Modifier.navigationBarsPadding()) {
-            ConfirmBody(artUrl, title, subtitle, meta, action, icon, onConfirm, onDismiss, destructive)
-        }
-    }
-}
-
-/** [ConfirmSheet]'s contents, for a sheet that arrives at it as one of its pages (Library's menu). */
-@Composable
-internal fun ConfirmBody(
-    artUrl: String,
-    title: String,
-    subtitle: String?,
-    meta: String?,
-    action: String,
-    icon: ImageVector,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    destructive: Boolean = true
-) {
     val haptics = rememberHaptics()
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(bottom = 28.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (artUrl.isNotBlank()) {
-                Artwork(path = artUrl, sizeDp = 76.dp, corner = 14.dp)
-                Spacer(Modifier.width(16.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!meta.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+    SheetPanel(onDismiss = onDismiss, title = title, subtitle = subtitle.orEmpty(), artUrl = artUrl) { c, close ->
+        if (!meta.isNullOrBlank()) {
+            Text(text = meta, style = MaterialTheme.typography.labelMedium, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
+            Spacer(Modifier.height(14.dp))
         }
-        Spacer(Modifier.height(24.dp))
-        val ink = if (destructive) ErrorRed else MaterialTheme.colorScheme.primary
-        SheetPillButton(
-            label = action,
-            icon = icon,
-            fill = ink.copy(alpha = 0.16f),
-            ink = ink,
-            onClick = {
-                haptics.play(if (destructive) Haptic.ToggleOff else Haptic.ToggleOn)
-                onConfirm()
-                onDismiss()
-            }
-        )
-        Spacer(Modifier.height(10.dp))
-        SheetPillButton(
-            label = tr("Cancel"),
-            icon = null,
-            fill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            ink = MaterialTheme.colorScheme.onSurface,
-            onClick = onDismiss
-        )
-    }
-}
-
-/** A full-width 54dp pill, squashing a little when pressed. */
-@Composable
-fun SheetPillButton(
-    label: String,
-    icon: ImageVector?,
-    fill: Color,
-    ink: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    // Sea Glass: a long capsule of glass, colored for an action (red to
-    // remove, the accent to add), clear for Cancel.
-    val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
-    if (tokens != null) {
-        val pigment = remember(fill, tokens) { com.glassbook.app.ui.seaglass.pigmentFor(fill, tokens) }
-        com.glassbook.app.ui.seaglass.GlassButton(
-            onClick = onClick,
-            pigment = pigment,
-            dark = tokens.dark,
-            recipe = com.glassbook.app.ui.seaglass.GlassRecipe.Quiet,
-            seed = label.hashCode(),
-            modifier = modifier
-                .fillMaxWidth()
-                .height(54.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (icon != null) {
-                    Icon(icon, contentDescription = null, tint = pigment.ink, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = pigment.ink
-                )
-            }
+        PanelButton(action, c, fill = if (destructive) null else c.accent, icon = icon, destructive = destructive) {
+            haptics.play(if (destructive) Haptic.ToggleOff else Haptic.ToggleOn)
+            onConfirm()
+            close()
         }
-        return
-    }
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val squash by animateFloatAsState(if (pressed) 0.97f else 1f, label = "pillSquash")
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .graphicsLayer {
-                scaleX = squash
-                scaleY = squash
-            }
-            .clip(RoundedCornerShape(percent = 50))
-            .background(fill)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = ink
-        )
+        Spacer(Modifier.height(8.dp))
+        PanelButton(tr("Cancel"), c, onClick = close)
+        Spacer(Modifier.height(4.dp))
     }
 }

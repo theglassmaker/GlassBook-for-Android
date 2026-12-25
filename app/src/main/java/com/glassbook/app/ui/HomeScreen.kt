@@ -1,9 +1,9 @@
 package com.glassbook.app.ui
 
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,14 +27,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +49,6 @@ import com.glassbook.app.data.Book
 import com.glassbook.app.data.GoalStats
 import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.data.chapterAt
-import dev.chrisbanes.haze.HazeState
 import com.glassbook.app.ui.seaglass.rowCard
 import com.glassbook.app.ui.liquid.liquidBackdrop
 import com.glassbook.app.ui.seaglass.seaCoverPool
@@ -64,28 +64,32 @@ fun HomeScreen(
     books: List<Book>,
     loaded: Boolean,
     bottomInset: Dp,
-    onAddBook: () -> Unit,
+    /** Add books, as a tray growing out of the + (1.4); null from the empty page's button. */
+    onAddBook: (MenuAnchor?) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBook: (Book) -> Unit,
     onPlayBook: (Book) -> Unit,
-    /** Holding the big card or a Continue listening row (1.1): Mark as finished, Remove from Continue Listening. */
-    onBookMenu: (Book) -> Unit,
     /** Today against the daily goal, and the streak (1.2). */
     goal: GoalStats,
+    /** Whether the goal shows the streak (1.4). */
+    showStreak: Boolean = true,
+    /** Settings › Library › Daily Goal (1.4): off, no goal card. */
+    showGoal: Boolean = true,
     onOpenGoal: () -> Unit,
     /** Discover's Want to Listen, the newest few (1.2). */
     wanted: List<CatalogBook>,
     onOpenStore: (CatalogBook) -> Unit,
     onStoreMenu: (CatalogBook) -> Unit,
     onOpenWantList: () -> Unit,
-    onOpenLibrary: () -> Unit,
-    hazeState: HazeState
+    onOpenLibrary: () -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val nowPlaying = LocalNowPlaying.current
     val haptics = rememberHaptics()
     // Glass: the page, recorded for the bar's buttons to be glass over it.
     val pageGlass = com.glassbook.app.ui.liquid.rememberPageBackdrop(MaterialTheme.colorScheme.background)
+    val pageHaze = rememberPageHaze()
+    OnTabAgain(gridState)
     val collapse = rememberTitleCollapse({ gridState.firstVisibleItemIndex }, { gridState.firstVisibleItemScrollOffset })
     val scrolled by remember {
         derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0 }
@@ -105,17 +109,14 @@ fun HomeScreen(
         onPlayBook(book)
     }
 
-    fun menu(book: Book) {
-        haptics.play(Haptic.ToggleOn)
-        onBookMenu(book)
-    }
-
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 160.dp),
             state = gridState,
             modifier = Modifier
+                .followTheme()
                 .fillMaxSize()
+                .hazeSource(pageHaze)
                 .widthIn(max = ContentMaxWidth)
                 .align(Alignment.TopCenter)
                 .liquidBackdrop(pageGlass),
@@ -125,7 +126,7 @@ fun HomeScreen(
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Spacer(Modifier.statusBarsPadding().height(56.dp))
+                    Spacer(Modifier.statusRoomPadding().height(PageTitleTop))
                     Text(
                         text = tr("Listen Now"),
                         style = MaterialTheme.typography.displaySmall,
@@ -157,7 +158,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(Modifier.height(18.dp))
-                        Pill(label = tr("Add books"), active = true, onClick = onAddBook)
+                        Pill(label = tr("Add books"), active = true, onClick = { onAddBook(null) })
                     }
                 }
             }
@@ -168,7 +169,6 @@ fun HomeScreen(
                         book = lead,
                         onOpen = { open(lead) },
                         onPlay = { play(lead) },
-                        onMenu = { menu(lead) },
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -178,14 +178,15 @@ fun HomeScreen(
                 item(key = "continue-label", span = { GridItemSpan(maxLineSpan) }) {
                     SectionHeader(tr("Continue listening"), Modifier.padding(top = 14.dp))
                 }
-                items(inProgress.drop(1), key = { "row-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { book ->
-                    ContinueRow(
-                        book = book,
-                        onOpen = { open(book) },
-                        onPlay = { play(book) },
-                        onMenu = { menu(book) },
-                        modifier = Modifier.animateItem()
-                    )
+                // Two groups side by side on a wide screen, as Recently added is:
+                // one row the width of a phone on its side was mostly bar.
+                item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                    BookGroup(inProgress.drop(1), Modifier.animateItem()) { book, first, last, m ->
+                        BookRow(
+                            book, first, last, slot = "row", place = BookMenuPlace.LISTEN_NOW, progress = true,
+                            onOpen = { open(book) }, onPlay = { play(book) }, modifier = m
+                        )
+                    }
                 }
             }
 
@@ -199,12 +200,16 @@ fun HomeScreen(
                         NothingInProgress(onOpenLibrary, Modifier.animateItem())
                     }
                 }
-                item(key = "goal", span = { GridItemSpan(maxLineSpan) }) {
+                if (showGoal) item(key = "goal", span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.animateItem().padding(top = 2.dp)) {
-                        GoalCard(goal) {
-                            haptics.play(Haptic.Tap)
-                            onOpenGoal()
-                        }
+                        GoalCard(
+                            stats = goal,
+                            onClick = {
+                                haptics.play(Haptic.Tap)
+                                onOpenGoal()
+                            },
+                            showStreak = showStreak
+                        )
                     }
                 }
             }
@@ -213,7 +218,7 @@ fun HomeScreen(
              * 1.3: Recently added is back, between the goal and Want to
              * Listen, as rows rather than the Library's grid of covers: each
              * book on a card in its own cover's color, with its length and a
-             * play button. Two to a line on a wide screen.
+             * play button. Two groups side by side on a wide screen.
              */
             if (loaded && recent.isNotEmpty()) {
                 item(key = "recent-label", span = { GridItemSpan(maxLineSpan) }) {
@@ -241,23 +246,12 @@ fun HomeScreen(
                     )
                 }
                 item(key = "recent", span = { GridItemSpan(maxLineSpan) }) {
-                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.animateItem()) {
-                        val perLine = if (maxWidth >= 560.dp) 2 else 1
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            recent.chunked(perLine).forEach { line ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    line.forEach { book ->
-                                        RecentRow(
-                                            book = book,
-                                            onOpen = { open(book) },
-                                            onPlay = { play(book) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(perLine - line.size) { Spacer(Modifier.weight(1f)) }
-                                }
-                            }
-                        }
+                    BookGroup(recent, Modifier.animateItem()) { book, first, last, m ->
+                        BookRow(
+                            book, first, last, slot = "recent",
+                            detail = listOf(book.author, book.durationMs.takeIf { it > 0L }?.let { timeLeft(it) }).filterNot { it.isNullOrBlank() }.joinToString(" · "),
+                            onOpen = { open(book) }, onPlay = { play(book) }, modifier = m
+                        )
                     }
                 }
             }
@@ -303,20 +297,22 @@ fun HomeScreen(
         }
 
         TopGlassFade(
-            hazeState = hazeState,
+            hazeState = pageHaze,
             pageColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.align(Alignment.TopCenter),
             active = scrolled
         )
 
+        val addAnchor = rememberMenuAnchor()
+
         TopBar(
             title = tr("Listen Now"),
-            collapse = { collapse.value },
+            collapse = collapse,
             actions = listOfNotNull(
-                BarAction(Icons.Outlined.History, tr("History"), onOpenHistory).takeIf { books.any { it.lastPlayedAt > 0L } },
-                BarAction(Icons.Filled.Add, tr("Add books"), onAddBook)
+                BarAction(Icons.Outlined.History, tr("History"), onClick = onOpenHistory).takeIf { books.any { it.lastPlayedAt > 0L } },
+                BarAction(Icons.Filled.Add, tr("Add books"), anchor = addAnchor) { onAddBook(addAnchor) }
             ),
-            backdrop = pageGlass
+            page = pageGlass
         )
     }
 }
@@ -332,21 +328,21 @@ private fun LeadCard(
     book: Book,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
-    onMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = rememberArtworkColors(book.coverPath)
-    // Sea Glass and Glass: a card of paper or frosted glass with the cover's
-    // color washed in, ink from the theme. Original: the cover's blur all
-    // over, text colors from what's actually under the text.
-    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || com.glassbook.app.ui.liquid.LocalLiquid.current != null
+    val colors = rememberFadingColors(book.coverPath)
+    // Sea Glass and Material Glass: a card with the cover's color in it, ink
+    // from the theme. Original: the cover's blur all over, text colors from
+    // what's actually under the text.
+    val glass = com.glassbook.app.ui.liquid.LocalLiquid.current?.tones
+    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || glass != null
     val coverInk = rememberCardInk(book.coverPath)
     val scheme = MaterialTheme.colorScheme
     val ink = if (glassLook) coverInk.copy(
         ground = scheme.background,
         content = scheme.onSurface,
         contentVariant = scheme.onSurfaceVariant,
-        accent = scheme.onSurface
+        accent = if (glass != null) scheme.primary else scheme.onSurface
     ) else coverInk
     val chapter = remember(book.positionMs, book.chapters) {
         book.chapters.chapterAt(book.positionMs)?.takeIf { book.hasChapters }
@@ -354,33 +350,46 @@ private fun LeadCard(
     val chapterIndex = chapter?.let { book.chapters.indexOf(it) } ?: -1
     val (fill, glyph) = remember(colors, ink) { colors.playButton(page = ink.ground) }
     val flight = slotKey(book.id, "lead")
+    // Held, the card lifts off the page and its menu grows out of it (1.4).
+    var menuOpen by remember { mutableStateOf(false) }
+    val anchor = rememberMenuAnchor()
 
     Box(
         modifier
             .fillMaxWidth()
             .padding(top = 4.dp)
+            .menuAnchor(anchor, 28.dp)
             .then(
-                if (glassLook) Modifier.rowCard(colors.meshAccent, 28.dp)
+                if (glass != null) groupedRow(rowColor(colors), playing = false, first = true, last = true) ?: Modifier
+                else if (glassLook) Modifier.rowCard(colors.meshAccent, 28.dp)
                 else Modifier
                     .clip(RoundedCornerShape(28.dp))
                     .background(ink.ground)
             )
-            .combinedClickable(
+            .holdForMenu(
+                anchor = anchor,
                 onClick = {
                     CoverFlight.key = flight
                     onOpen()
                 },
-                onLongClick = onMenu
+                onHold = if (bookMenuAvailable()) ({ menuOpen = true }) else null
             )
     ) {
+        BookMenuFor(
+            book = book,
+            expanded = menuOpen,
+            onDismiss = { menuOpen = false },
+            anchor = PressedAnchor,
+            place = BookMenuPlace.LISTEN_NOW
+        )
         if (!glassLook) {
-            ArtworkBackdrop(path = book.coverPath, modifier = Modifier.matchParentSize(), fade = false)
+            ArtworkBackdrop(url = book.coverPath, modifier = Modifier.matchParentSize(), fade = false)
             Box(Modifier.matchParentSize().background(ink.veil))
         }
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Artwork(
-                    path = book.coverPath,
+                    url = book.coverPath,
                     sizeDp = 124.dp,
                     corner = 18.dp,
                     modifier = Modifier
@@ -391,7 +400,7 @@ private fun LeadCard(
                 Column(Modifier.weight(1f)) {
                     if (chapter != null) {
                         Text(
-                            text = tr("Chapter {0} of {1}", chapterIndex + 1, book.chapters.size).uppercase(),
+                            text = tr("Chapter {0} of {1}", chapterIndex + 1, book.chapters.size),
                             style = MaterialTheme.typography.labelMedium,
                             color = ink.contentVariant,
                             maxLines = 1
@@ -430,17 +439,7 @@ private fun LeadCard(
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    LinearProgressIndicator(
-                        progress = { book.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(CircleShape),
-                        color = ink.accent,
-                        trackColor = ink.content.copy(alpha = 0.14f),
-                        gapSize = 0.dp,
-                        drawStopIndicator = {}
-                    )
+                    HowFar(book.progress, ink.accent, ink.content.copy(alpha = 0.14f), Modifier.fillMaxWidth(), thick = 5.dp)
                     Spacer(Modifier.height(7.dp))
                     Row {
                         Text(
@@ -460,9 +459,11 @@ private fun LeadCard(
                 Box(
                     Modifier
                         .size(58.dp)
-                        .shadow(10.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(fill)
+                        .then(
+                            // Flat in the cover's color: the card is what stands out here.
+                            if (glassLook) Modifier.buttonGlass(if (glass != null) glass.primary else fill, CircleShape, ButtonGlass.Filled)
+                            else Modifier.clip(CircleShape).background(fill)
+                        )
                         .clickable(onClick = onPlay),
                     contentAlignment = Alignment.Center
                 ) {
@@ -470,7 +471,7 @@ private fun LeadCard(
                     Icon(
                         playPauseIcon(book.id),
                         contentDescription = if (playing) tr("Pause") else tr("Resume {0}", book.title),
-                        tint = glyph,
+                        tint = if (glass != null) glass.onPrimary else if (glassLook) buttonInk(glyph, ButtonGlass.Filled) else glyph,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -480,174 +481,35 @@ private fun LeadCard(
 }
 
 /**
- * Another book you've started: a row on a card in its own cover's color, so
- * the stack reads as different books rather than one gray list.
+ * Books as one group of rows, a hair apart; on a wide screen, two groups side
+ * by side.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueRow(
-    book: Book,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    onMenu: () -> Unit,
-    modifier: Modifier = Modifier
+internal fun BookGroup(
+    books: List<Book>,
+    modifier: Modifier = Modifier,
+    row: @Composable (book: Book, first: Boolean, last: Boolean, modifier: Modifier) -> Unit
 ) {
-    val (colors, _) = rememberArtworkPalette(book.coverPath)
-    val flight = slotKey(book.id, "row")
-    // Sea Glass and Glass: the row card (paper or frosted glass, the cover's
-    // color washed in) with the theme's ink.
-    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || com.glassbook.app.ui.liquid.LocalLiquid.current != null
-    val content = if (glassLook) MaterialTheme.colorScheme.onSurface else colors.content
-    val contentVariant = if (glassLook) MaterialTheme.colorScheme.onSurfaceVariant else colors.contentVariant
-    Row(
-        modifier
-            .fillMaxWidth()
-            .rowCard(if (glassLook) colors.meshAccent else colors.elevated, 22.dp)
-            .combinedClickable(
-                onClick = {
-                    CoverFlight.key = flight
-                    onOpen()
-                },
-                onLongClick = onMenu
-            )
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Artwork(
-            path = book.coverPath,
-            sizeDp = 64.dp,
-            corner = 12.dp,
-            modifier = Modifier.flightSource(flight, RoundedCornerShape(12.dp))
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = book.title,
-                style = com.glassbook.app.ui.seaglass.rowTitleStyle(),
-                color = content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = book.author,
-                style = MaterialTheme.typography.bodySmall,
-                color = contentVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LinearProgressIndicator(
-                    progress = { book.progress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = colors.accent,
-                    trackColor = content.copy(alpha = 0.14f),
-                    gapSize = 0.dp,
-                    drawStopIndicator = {}
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = timeLeft(book.durationMs - book.positionMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = contentVariant
-                )
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val columns = if (maxWidth >= 560.dp && books.size > 1) 2 else 1
+        val each = (books.size + columns - 1) / columns
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            books.chunked(each.coerceAtLeast(1)).forEach { column ->
+                Column(Modifier.weight(1f)) {
+                    column.forEachIndexed { i, book ->
+                        key(book.id) {
+                            if (i > 0) RowGap()
+                            row(book, i == 0, i == column.lastIndex, Modifier)
+                        }
+                    }
+                }
             }
-        }
-        Spacer(Modifier.width(12.dp))
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(colors.accent)
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                playPauseIcon(book.id),
-                contentDescription = if (isPlayingNow(book.id)) tr("Pause") else tr("Play {0}", book.title),
-                tint = colors.onAccent,
-                modifier = Modifier.size(24.dp)
-            )
         }
     }
 }
 
 /** How many of the newest books Listen Now shows. */
 private const val RecentCount = 6
-
-/**
- * A newly added book (1.3): a compact row on a card in its cover's color,
- * with the title, the author, the length and play.
- */
-@Composable
-private fun RecentRow(
-    book: Book,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val (colors, _) = rememberArtworkPalette(book.coverPath)
-    val flight = slotKey(book.id, "recent")
-    val glassLook = com.glassbook.app.ui.seaglass.LocalSea.current != null || com.glassbook.app.ui.liquid.LocalLiquid.current != null
-    val content = if (glassLook) MaterialTheme.colorScheme.onSurface else colors.content
-    val contentVariant = if (glassLook) MaterialTheme.colorScheme.onSurfaceVariant else colors.contentVariant
-    Row(
-        modifier
-            .rowCard(if (glassLook) colors.meshAccent else colors.elevated, 20.dp)
-            .clickable {
-                CoverFlight.key = flight
-                onOpen()
-            }
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Artwork(
-            path = book.coverPath,
-            sizeDp = 54.dp,
-            corner = 11.dp,
-            modifier = Modifier.flightSource(flight, RoundedCornerShape(11.dp))
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = book.title,
-                style = com.glassbook.app.ui.seaglass.rowTitleStyle(),
-                color = content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = listOf(book.author, book.durationMs.takeIf { it > 0L }?.let { timeLeft(it) })
-                    .filterNot { it.isNullOrBlank() }
-                    .joinToString(" \u00B7 "),
-                style = MaterialTheme.typography.bodySmall,
-                color = contentVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(colors.accent)
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                playPauseIcon(book.id),
-                contentDescription = if (isPlayingNow(book.id)) tr("Pause") else tr("Play {0}", book.title),
-                tint = colors.onAccent,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Spacer(Modifier.width(4.dp))
-    }
-}
 
 /** Listen Now with books but none started: one way in. */
 @Composable

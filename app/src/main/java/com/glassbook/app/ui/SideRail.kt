@@ -1,5 +1,6 @@
 package com.glassbook.app.ui
 
+import com.glassbook.app.ui.liquid.filled
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -35,7 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
@@ -88,7 +88,10 @@ fun SideRail(
     val haptics = rememberHaptics()
     val roomForButton = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 390
     val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
-    val ink: () -> Color = if (tokens != null) ({ tokens.ink }) else content
+    // Material Glass: the bar's own glass, the opposite of the page it's beside.
+    val glass = com.glassbook.app.ui.liquid.LocalLiquid.current
+    val over = if (glass != null) androidx.compose.runtime.remember(glass) { glass.tones(!glass.dark) } else null
+    val ink: () -> Color = if (tokens != null) ({ tokens.ink }) else if (over != null) ({ over.onContainer }) else content
     val pillModifier = if (tokens != null) {
         Modifier.seaGlass(
             pigment = tokens.fog,
@@ -96,6 +99,8 @@ fun SideRail(
             seed = 5,
             dark = tokens.dark
         )
+    } else if (over != null) {
+        Modifier.clip(RoundedCornerShape(30.dp)).background(over.container)
     } else {
         Modifier
             .clip(RoundedCornerShape(30.dp))
@@ -117,7 +122,7 @@ fun SideRail(
             .fillMaxHeight()
             .windowInsetsPadding(
                 WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start)
-                    .union(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                    .union(statusRoom.only(WindowInsetsSides.Top))
                     .union(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
             )
             // Every touch on the rail is the rail's, gaps included.
@@ -135,7 +140,7 @@ fun SideRail(
             tabs.forEachIndexed { index, tab ->
                 val selected = index == selectedIndex
                 val disc = animateColorAsState(
-                    if (selected) ink().copy(alpha = 0.16f) else Color.Transparent,
+                    if (selected) over?.filled() ?: ink().copy(alpha = 0.16f) else Color.Transparent,
                     tween(220),
                     label = "railDisc"
                 )
@@ -153,7 +158,7 @@ fun SideRail(
                     Icon(
                         tab.icon,
                         contentDescription = tab.label,
-                        tint = ink().copy(alpha = if (selected) 1f else 0.66f),
+                        tint = if (selected && over != null) over.onPrimary else ink().copy(alpha = if (selected) 1f else 0.66f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -177,7 +182,7 @@ fun SideRail(
                     // only: the play button is a tap away in the player.
                     if (roomForButton) {
                         Spacer(Modifier.height(6.dp))
-                        RailPlayButton(isPlaying, book.coverPath, tint, content, onPlayPause)
+                        RailPlayButton(isPlaying, book.coverPath, if (over != null) ({ over.container }) else tint, ink, onPlayPause)
                     }
                 }
             }
@@ -205,7 +210,7 @@ private fun RailBubble(
     durationMs: Long,
     onClick: () -> Unit
 ) {
-    val (colors, _) = rememberArtworkPalette(book.coverPath)
+    val (colors, _) = rememberArtworkColors(book.coverPath)
     val surface by animateColorAsState(colors.chromeSurface, tween(600), label = "railSurface")
     val button by animateColorAsState(colors.chromeButton, tween(600), label = "railButton")
     val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
@@ -312,7 +317,7 @@ private fun RailBubble(
                 }
         ) {
             Artwork(
-                path = book.coverPath,
+                url = book.coverPath,
                 sizeDp = BubbleSize - BubbleInset * 2,
                 corner = 0.dp,
                 modifier = Modifier.sharedArtwork(MiniArtKey, LocalPlayerScope.current, clip = FlightClip)
@@ -333,7 +338,7 @@ private fun RailPlayButton(
     val haptics = rememberHaptics()
     val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
     if (tokens != null) {
-        val (colors, _) = rememberArtworkPalette(coverPath)
+        val (colors, _) = rememberArtworkColors(coverPath)
         val pigment = com.glassbook.app.ui.seaglass.animatePigment(
             androidx.compose.runtime.remember(colors, tokens.dark) {
                 com.glassbook.app.ui.seaglass.seaPigment(colors.meshAccent, tokens.dark)

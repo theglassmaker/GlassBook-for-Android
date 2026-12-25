@@ -1,7 +1,8 @@
 package com.glassbook.app.ui.seaglass
 
-import androidx.compose.ui.draw.drawWithContent
 
+import com.glassbook.app.ui.rowLook
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -127,7 +128,7 @@ fun rowTitleStyle(): androidx.compose.ui.text.TextStyle {
 @Composable
 fun Modifier.seaCoverPool(url: String, corner: androidx.compose.ui.unit.Dp, strength: Float = 1f): Modifier {
     val tokens = LocalSea.current ?: return this
-    val colors = com.glassbook.app.ui.rememberArtworkColors(url)
+    val (colors, _) = com.glassbook.app.ui.rememberArtworkColors(url)
     val pigment = remember(colors, tokens.dark) { seaPigment(colors.accent, tokens.dark) }
     return this.coverPool(pigment, corner.value, tokens.dark, strength)
 }
@@ -148,15 +149,13 @@ fun Modifier.chromePill(
     return if (tokens != null) {
         this.seaGlass(pigment = tokens.fog, recipe = GlassRecipe.Quiet, seed = seed, dark = tokens.dark)
     } else if (liquid != null && backdrop != null) {
-        // Real glass over the page it floats on.
+        // Real glass over the page it floats on; its Material color is the
+        // body that keeps it there over a plain page.
         with(com.glassbook.app.ui.liquid.GlassPill) { this@chromePill.lens(backdrop, liquid.dark) }
             .clip(CircleShape)
     } else if (liquid != null) {
-        // A page's own bar buttons sit inside the page, so they can't refract
-        // it (see LiquidLens): frosted panes with the glass's rim.
-        this
-            .liquidPaneFor(liquid)
-            .clip(CircleShape)
+        // Inside the page itself: a flat tone, like everything else in it.
+        this.clip(CircleShape).background(liquid.tones.container)
     } else {
         this
             .clip(CircleShape)
@@ -167,46 +166,24 @@ fun Modifier.chromePill(
 /**
  * A list row's card: [wash] filled in the Original look; in Sea Glass, a
  * paper card with a hairline, the wash (the show's glass color) coming in
- * from the cover's side and fading across. Opaque either way, so a swipe's
- * reveal behind it stays hidden.
+ * from the cover's side and fading across.
  */
 @Composable
 fun Modifier.rowCard(wash: Color, corner: androidx.compose.ui.unit.Dp = 20.dp): Modifier {
     val tokens = LocalSea.current
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(corner)
     val liquid = com.glassbook.app.ui.liquid.LocalLiquid.current
-    if (liquid != null) {
-        // Frosted Glass: each episode a card of frosted glass, a breath of
-        // the show's color in it, lifted off the page by its shadow, with
-        // the rim's light. (2.0's second build had plain list rows; glass
-        // was what was asked for.) Mostly opaque, so the swipe's reveal
-        // stays hidden behind it.
-        val body = androidx.compose.ui.graphics.lerp(liquid.card, wash.copy(alpha = 1f), if (liquid.dark) 0.16f else 0.10f)
-        return this
-            .then(
-                with(com.glassbook.app.ui.liquid.FrostedGlass) {
-                    Modifier.frosted(body.copy(alpha = if (liquid.dark) 0.86f else 0.90f), liquid.dark, corner)
-                }
-            )
-            .clip(shape)
-    }
-    return if (tokens != null) {
+    val look = if (liquid != null) {
+        // Material Glass: a flat card with a breath of the show's color.
+        com.glassbook.app.ui.RowLook(androidx.compose.ui.graphics.lerp(liquid.card, wash.copy(alpha = 1f), if (liquid.dark) 0.16f else 0.10f), corner)
+    } else if (tokens != null) {
         val glassWash = remember(wash, tokens.dark) { seaPigment(wash, tokens.dark).body }
-        this
-            .clip(shape)
-            .background(tokens.card)
-            .background(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(
-                    0f to glassWash.copy(alpha = if (tokens.dark) 0.38f else 0.55f),
-                    0.55f to glassWash.copy(alpha = 0f)
-                )
-            )
-            .border(0.75.dp, tokens.hairline, shape)
-    } else {
-        this
-            .clip(shape)
-            .background(wash)
-    }
+        com.glassbook.app.ui.RowLook(
+            fill = tokens.card, top = corner,
+            wash = glassWash.copy(alpha = if (tokens.dark) 0.38f else 0.55f), washTo = 0.55f,
+            hairline = tokens.hairline
+        )
+    } else com.glassbook.app.ui.RowLook(wash, corner)
+    return rowLook(look)
 }
 
 /**
@@ -261,7 +238,3 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSeaWash(
     wash.others.getOrNull(1)?.let { pool(it, androidx.compose.ui.geometry.Offset(size.width * 1.0f, center.y + reach * 0.28f), reach * 0.6f, a * 0.5f) }
     pool(wash.main, center, reach, a)
 }
-
-/** A Liquid Glass pane over a page: translucent ground color with the rim's light. */
-private fun Modifier.liquidPaneFor(t: com.glassbook.app.ui.liquid.LiquidTokens): Modifier =
-    with(com.glassbook.app.ui.liquid.Panes) { pane(t) }

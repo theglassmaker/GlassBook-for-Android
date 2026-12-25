@@ -1,13 +1,12 @@
 package com.glassbook.app.ui
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import com.glassbook.app.data.Look
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,418 +15,430 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.LocalCafe
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Subtitles
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.glassbook.app.ui.theme.Orange500
 import com.glassbook.app.GlassBookApp
-import com.glassbook.app.data.AppIcons
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
-/*
- * The welcome (1.3): a few short steps the first time GlassBook opens, each
- * one screen with a button to go on. Not a carousel: there's nothing to swipe,
- * and Skip ends it at any point.
+/**
+ * The first run: nine short pages for someone who has just installed
+ * GlassBook. Where do my books come from (a folder, and their covers are
+ * found for them). Which look (Original, Sea Glass or Material Glass, picked
+ * right there, and the rest of the tour is in it) and what Dynamic Color does
+ * (covers to try, with its switch). What a book's menu is. Where the player
+ * keeps its chapters and everything else. Reading along. How the library
+ * reaches their other phones and the TV, with the sign-in, said plainly. And
+ * that it's free, with the way to buy its maker a coffee.
  *
- *   1. GlassBook, with the app icon you'd have picked
- *   2. How books come in: a folder, covers found for you, your place kept
- *   3. Sync with Google, said plainly, with Sign in or Not now
- *   4. Free with no ads, and Buy me a coffee
+ * Always in GlassBook's own orange, whatever's playing: the tour is the app
+ * introducing itself. All of it, the page and its glass too (InAccent). The
+ * one exception is the Dynamic Color page, where the cover picked colors the
+ * whole page while it's the one showing.
  *
- * Someone who had books before 1.3 gets only 3 and 4: the rest they know.
- * The same three lines about Google come up again before signing in from
- * Settings (SyncIntroSheet), so nobody signs in without seeing them.
+ * Each page is a picture of the app that moves (TourPictures.kt, TourLooks.kt)
+ * and a sentence or two; the doing is a tap away on the page itself. Skip
+ * leaves at any point, and Settings › About › Welcome Tour brings it back.
+ * Shown once, only to someone with an empty library (GlassBookRoot); updating
+ * doesn't show it.
  */
-
-private enum class IntroStep { WELCOME, BOOKS, SYNC, SUPPORT }
-
 @Composable
-fun Onboarding(updateOnly: Boolean, onDone: () -> Unit) {
-    val context = LocalContext.current
-    val app = context.applicationContext as GlassBookApp
-    val uri = LocalUriHandler.current
+fun Onboarding(
+    onDone: () -> Unit,
+    /** Choose a folder of books, over the tour, which waits under it. */
+    onPickFolder: () -> Unit,
+    onPickFiles: () -> Unit
+) {
+    val app = LocalContext.current.applicationContext as GlassBookApp
+    val pager = rememberPagerState { PAGES }
+    val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
-    val account by app.account.state.collectAsStateWithLifecycle()
-    val steps = remember(updateOnly) {
-        if (updateOnly) listOf(IntroStep.SYNC, IntroStep.SUPPORT) else IntroStep.entries.toList()
+    val dark = com.glassbook.app.ui.theme.LocalIsDark.current
+    val brand = if (dark) com.glassbook.app.ui.theme.Orange500 else com.glassbook.app.ui.theme.Orange600
+    // The dynamic color page: one of its three covers is what's "playing"
+    // (the first, to begin with). With Dynamic color on, the page takes that
+    // cover's color; off, it stays GlassBook's orange, as the app would. Only
+    // on that page: swiping away from it, the orange comes back.
+    val dynamicOn by app.settings.dynamicColor.collectAsStateWithLifecycle()
+    var playing by remember { mutableStateOf(TourCovers[0]) }
+    val triedShown by animateColorAsState(
+        if (dynamicOn) themeAccent(playing.color, dark) else brand,
+        tween(450),
+        label = "tourTried"
+    )
+    val onColorPage = (1f - kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - COLOR_PAGE)).coerceIn(0f, 1f)
+    val accent = lerp(brand, triedShown, onColorPage)
+    val last = pager.currentPage == PAGES - 1
+
+    BackHandler {
+        if (pager.currentPage > 0) scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } else onDone()
     }
-    var index by remember { mutableIntStateOf(0) }
-    val step = steps[index]
-    var signingIn by remember { mutableStateOf(false) }
-    var signInError by remember { mutableStateOf<String?>(null) }
-    val access = rememberGoogleAccess(onError = {
-        signingIn = false
-        signInError = it
-    })
 
-    // Back goes a step back; on the first step it leaves the app as usual.
-    androidx.activity.compose.BackHandler(enabled = index > 0) { index-- }
-
-    fun next() {
-        haptics.play(Haptic.Tap)
-        if (index < steps.lastIndex) index++ else onDone()
-    }
-
+    // Everything in it takes the tour's accent, not the theme's.
+    com.glassbook.app.ui.theme.InAccent(accent) {
+    val ground = MaterialTheme.colorScheme.background
+    val ink = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            // Every touch is the welcome's while it's up.
-            .pointerInput(Unit) {}
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .background(ground)
+            // Nothing under it takes a touch.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .widthIn(max = 520.dp)
-                .align(Alignment.TopCenter)
-                .padding(horizontal = 28.dp)
-        ) {
-            // Skip, on every step but the last.
-            Box(Modifier.fillMaxWidth().height(52.dp)) {
-                if (step != IntroStep.SUPPORT) {
-                    Text(
-                        text = tr("Skip"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                haptics.play(Haptic.Tap)
-                                onDone()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                }
-            }
+        // A glow of the accent behind the pictures, drifting with the pages.
+        Canvas(Modifier.fillMaxSize()) {
+            val drift = (pager.currentPage + pager.currentPageOffsetFraction) / (PAGES - 1).toFloat()
+            val center = Offset(size.width * (0.3f + 0.4f * drift), size.height * 0.30f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.07f), Color.Transparent),
+                    center = center,
+                    radius = size.minDimension * 0.85f
+                ),
+                radius = size.minDimension * 0.85f,
+                center = center
+            )
+        }
 
-            AnimatedContent(
-                targetState = step,
-                transitionSpec = {
-                    (slideInHorizontally(tween(360)) { it / 6 } + fadeIn(tween(300))) togetherWith
-                        (slideOutHorizontally(tween(300)) { -it / 6 } + fadeOut(tween(180)))
-                },
-                modifier = Modifier.weight(1f),
-                label = "intro"
-            ) { shown ->
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    when (shown) {
-                        IntroStep.WELCOME -> WelcomeStep()
-                        IntroStep.BOOKS -> BooksStep()
-                        IntroStep.SYNC -> SyncStep(updateOnly)
-                        IntroStep.SUPPORT -> SupportStep()
-                    }
-                }
-            }
-
-            // The buttons for the step.
-            Column(
+        Column(Modifier.fillMaxSize().statusRoomPadding().navigationBarsPadding()) {
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .height(52.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                signInError?.takeIf { step == IntroStep.SYNC }?.let { error ->
+                Spacer(Modifier.weight(1f))
+                if (!last) {
                     Text(
-                        text = error,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 10.dp)
+                        text = tr("Skip tour"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = muted,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onDone() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
-                when (step) {
-                    IntroStep.WELCOME -> IntroButton(tr("Get started"), onClick = ::next)
-                    IntroStep.BOOKS -> IntroButton(tr("Continue"), onClick = ::next)
-                    IntroStep.SYNC -> {
-                        if (account.signedIn) {
-                            IntroButton(tr("Continue"), onClick = ::next)
-                        } else {
-                            IntroButton(tr("Sign in with Google"), busy = signingIn) {
-                                if (signingIn) return@IntroButton
-                                signInError = null
-                                signingIn = true
-                                access { token ->
-                                    app.account.onSignedIn(token)
-                                    signingIn = false
-                                    next()
-                                }
+            }
+
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+                // Each page's picture slides a little slower than its words,
+                // and is gone before its page is: slower, it was still showing
+                // past the page's edge once the next page had come to rest.
+                val away = (pager.currentPage - page) + pager.currentPageOffsetFraction
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = away * size.width * 0.35f
+                                alpha = (1f - kotlin.math.abs(away) / 0.7f).coerceIn(0f, 1f)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (page) {
+                            0 -> WelcomePicture()
+                            BOOKS_PAGE -> BooksPicture()
+                            LOOK_PAGE -> LookPicture()
+                            // Trying a cover with Dynamic Color off turns it on:
+                            // that's what trying it is.
+                            COLOR_PAGE -> ColorPicture(playing) { cover ->
+                                haptics.play(Haptic.Select)
+                                playing = cover
+                                if (!dynamicOn) app.settings.setDynamicColor(true)
                             }
-                            IntroTextButton(tr("Not now"), onClick = ::next)
+                            MENU_PAGE -> MenuPicture()
+                            PLAYER_PAGE -> PlayerPicture()
+                            TRANSCRIPT_PAGE -> TranscriptPicture()
+                            EVERYWHERE_PAGE -> EverywherePicture()
+                            else -> SupportPicture()
                         }
                     }
-                    IntroStep.SUPPORT -> {
-                        IntroButton(tr("Start listening"), onClick = ::next)
-                        IntroTextButton(tr("Buy me a coffee")) {
-                            haptics.play(Haptic.Tap)
-                            runCatching { uri.openUri(BUY_ME_A_COFFEE) }
+                    Column(
+                        Modifier.widthIn(max = 380.dp).padding(bottom = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = pageTitle(page),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ink,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = pageLine(page),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = muted,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        // What the page is about, to do right here.
+                        Box(Modifier.height(56.dp), contentAlignment = Alignment.Center) {
+                            when (page) {
+                                LOOK_PAGE -> {
+                                    val look by app.settings.look.collectAsStateWithLifecycle()
+                                    LookChoices(look, ink) {
+                                        haptics.play(Haptic.Select)
+                                        app.settings.setLook(it)
+                                    }
+                                }
+                                COLOR_PAGE -> {
+                                    Row(
+                                        Modifier
+                                            .buttonGlass(ink.copy(alpha = 0.07f), CircleShape)
+                                            .clickable { app.settings.setDynamicColor(!dynamicOn) }
+                                            .padding(start = 18.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tr("Dynamic Color"), style = MaterialTheme.typography.titleSmall, color = ink)
+                                        Spacer(Modifier.width(12.dp))
+                                        AppSwitch(checked = dynamicOn, onCheckedChange = { app.settings.setDynamicColor(it) })
+                                    }
+                                }
+                                BOOKS_PAGE -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SoftButton(Icons.Outlined.FolderOpen, tr("Choose a folder")) { onPickFolder() }
+                                    SoftButton(Icons.Outlined.FileOpen, tr("Choose files")) { onPickFiles() }
+                                }
+                                TRANSCRIPT_PAGE -> {
+                                    var setup by remember { mutableStateOf(false) }
+                                    SoftButton(Icons.Outlined.Subtitles, tr("Add a Key")) { setup = true }
+                                    if (setup) TranscriptSetupSheet(onDismiss = { setup = false })
+                                }
+                                EVERYWHERE_PAGE -> SignInButton()
+                                SUPPORT_PAGE -> {
+                                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                                    SoftButton(Icons.Outlined.LocalCafe, tr("Buy Me a Coffee")) {
+                                        haptics.play(Haptic.Tap)
+                                        runCatching { uri.openUri(BUY_ME_A_COFFEE) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun WelcomeStep() {
-    val context = LocalContext.current
-    val icon = remember { runCatching { AppIcons.current(context).preview }.getOrNull() }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (icon != null) {
+            // The dots, the current one stretched into a pill, and the button.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                repeat(PAGES) { i ->
+                    val near = (1f - kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - i)).coerceIn(0f, 1f)
+                    Box(
+                        Modifier
+                            .padding(horizontal = 3.dp)
+                            .height(7.dp)
+                            .width(7.dp + 15.dp * near)
+                            .clip(CircleShape)
+                            .background(lerp(ink.copy(alpha = 0.18f), MaterialTheme.colorScheme.primary, near))
+                    )
+                }
+            }
+            val press = remember { MutableInteractionSource() }
             Box(
                 Modifier
-                    .size(112.dp)
-                    .shadow(24.dp, RoundedCornerShape(30.dp), ambientColor = Orange500, spotColor = Orange500)
-                    .clip(RoundedCornerShape(30.dp))
+                    .padding(horizontal = 28.dp)
+                    .padding(bottom = 18.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .height(56.dp)
+                    .pressGive(press)
+                    .buttonGlass(MaterialTheme.colorScheme.primary, CircleShape, ButtonGlass.Filled)
+                    .clickable(interactionSource = press, indication = null) {
+                        haptics.play(if (last) Haptic.ToggleOn else Haptic.Tap)
+                        if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                // The preview is the whole adaptive canvas; a launcher shows
-                // its middle two thirds.
-                Image(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(112.dp)
-                        .graphicsLayer {
-                            scaleX = 1.5f
-                            scaleY = 1.5f
-                        }
-                )
-            }
-        }
-        Spacer(Modifier.height(28.dp))
-        IntroTitle("GlassBook", center = true)
-        Spacer(Modifier.height(10.dp))
-        IntroBody(tr("An audiobook player for the books you have."), center = true)
-    }
-}
-
-@Composable
-private fun BooksStep() {
-    Column(Modifier.fillMaxWidth()) {
-        IntroTitle(tr("Your books"))
-        Spacer(Modifier.height(26.dp))
-        IntroPoint(Icons.Outlined.FolderOpen, Badge.Orange, tr("Choose a folder"), tr("Every audiobook in it comes in, with its chapters."))
-        IntroPoint(Icons.Outlined.Image, Badge.Blue, tr("Covers found for you"), tr("From Audible's catalog, when it's plainly the same book."))
-        IntroPoint(Icons.Outlined.Bookmarks, Badge.Green, tr("Your place, kept"), tr("To the second, in every book, with bookmarks."))
-    }
-}
-
-@Composable
-private fun SyncStep(updateOnly: Boolean) {
-    Column(Modifier.fillMaxWidth()) {
-        if (updateOnly) {
-            Text(
-                text = tr("NEW IN 1.3"),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-        IntroTitle(tr("Sync with Google"))
-        Spacer(Modifier.height(26.dp))
-        SyncPoints()
-    }
-}
-
-@Composable
-private fun SupportStep() {
-    Column(Modifier.fillMaxWidth()) {
-        IconBadge(Icons.Outlined.LocalCafe, Badge.Yellow, size = 56.dp)
-        Spacer(Modifier.height(24.dp))
-        IntroTitle(tr("Free, with no ads"))
-        Spacer(Modifier.height(10.dp))
-        IntroBody(tr("GlassBook is made by one person. If you enjoy it, you can support it with a coffee."))
-    }
-}
-
-/**
- * What signing in with Google does, in three lines: the onboarding's sync
- * step and the sheet before signing in from Settings both show these.
- */
-@Composable
-internal fun SyncPoints() {
-    IntroPoint(Icons.Outlined.Sync, Badge.Blue, tr("Your library on every phone"), tr("Where you are, bookmarks, collections and Want to Listen."))
-    IntroPoint(Icons.Outlined.CloudUpload, Badge.Teal, tr("Your books in your Drive, if you like"), tr("In a GlassBook folder. Another phone plays them while they download."))
-    IntroPoint(Icons.Outlined.Lock, Badge.Gray, tr("Only in your account"), tr("There's no GlassBook server. It only sees what it puts in your Drive."))
-}
-
-/**
- * Before signing in from Settings (1.3): the same three lines as the
- * welcome's sync step, then Google's own screens.
- */
-@Composable
-internal fun SyncIntroSheet(signingIn: Boolean, error: String?, onSignIn: () -> Unit, onDismiss: () -> Unit) {
-    GlassSheet(onDismiss = onDismiss, padded = true) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(
-                text = tr("Sync with Google"),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(20.dp))
-            SyncPoints()
-            error?.let {
                 Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(bottom = 10.dp)
+                    text = if (last) tr("Get started") else tr("Continue"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = buttonInk(MaterialTheme.colorScheme.onPrimary, ButtonGlass.Filled)
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            IntroButton(tr("Sign in with Google"), busy = signingIn, onClick = onSignIn)
-            Spacer(Modifier.height(8.dp))
         }
+    }
     }
 }
 
-@Composable
-private fun IntroTitle(text: String, center: Boolean = false) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.displaySmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-        textAlign = if (center) TextAlign.Center else TextAlign.Start,
-        modifier = if (center) Modifier.fillMaxWidth() else Modifier
-    )
+private const val PAGES = 9
+// Books first, right after the welcome: it's what everyone arrives needing.
+private const val BOOKS_PAGE = 1
+private const val LOOK_PAGE = 2
+private const val COLOR_PAGE = 3
+private const val MENU_PAGE = 4
+// The panel under the player: chapters, bookmarks, speed and the timer are nowhere else.
+private const val PLAYER_PAGE = 5
+private const val TRANSCRIPT_PAGE = 6
+private const val EVERYWHERE_PAGE = 7
+private const val SUPPORT_PAGE = 8
+
+private fun pageTitle(page: Int): String = when (page) {
+    0 -> tr("Welcome to GlassBook")
+    BOOKS_PAGE -> tr("Bring your books")
+    LOOK_PAGE -> tr("Pick a look")
+    COLOR_PAGE -> tr("Dynamic Color")
+    MENU_PAGE -> tr("Hold any book")
+    PLAYER_PAGE -> tr("Pull up the player")
+    TRANSCRIPT_PAGE -> tr("Read along")
+    EVERYWHERE_PAGE -> tr("On every screen you own")
+    else -> tr("Free, with no ads")
+}
+
+private fun pageLine(page: Int): String = when (page) {
+    0 -> tr("An audiobook player for the books you have.")
+    BOOKS_PAGE -> tr("Choose the folder they're in. They come in with their chapters, and GlassBook finds their covers.")
+    LOOK_PAGE -> tr("Three looks for the whole app. Change it any time in Settings.")
+    COLOR_PAGE -> tr("The app takes on the colors of what's playing. Try a cover.")
+    MENU_PAGE -> tr("Or tap the ⋯. Mark it finished, put it in a collection, give it a new cover.")
+    PLAYER_PAGE -> tr("Chapters, bookmarks, speed and the sleep timer are all underneath.")
+    TRANSCRIPT_PAGE -> tr("Every word lights up as it's said, and a tap on any line plays from there. Your phone can make the transcript itself, and it stays yours.")
+    EVERYWHERE_PAGE -> tr("Sign in with Google and your place, bookmarks and collections follow you to your other phones and your TV. It's all kept in your own Drive.")
+    else -> tr("GlassBook is made by one person. If you enjoy it, you can support it with a coffee.")
 }
 
 @Composable
-private fun IntroBody(text: String, center: Boolean = false) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = if (center) TextAlign.Center else TextAlign.Start,
-        modifier = if (center) Modifier.fillMaxWidth() else Modifier
-    )
-}
-
-/** One line of a step: a badge in its color, a short title, and a line under it. */
-@Composable
-private fun IntroPoint(icon: ImageVector, color: androidx.compose.ui.graphics.Color, title: String, detail: String) {
+private fun SoftButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Row(
         Modifier
-            .fillMaxWidth()
-            .padding(bottom = 22.dp),
-        verticalAlignment = Alignment.Top
+            .pressGive(press)
+            .buttonGlass(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape)
+            .clickable(interactionSource = press, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        IconBadge(icon, color, size = 40.dp)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        val ink = buttonInk(MaterialTheme.colorScheme.primary)
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, color = ink)
+    }
+}
+
+/** Sign in with Google, as the Settings card does it; once signed in, says so. */
+@Composable
+private fun SignInButton() {
+    val app = LocalContext.current.applicationContext as GlassBookApp
+    val account by app.account.state.collectAsStateWithLifecycle()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val access = rememberGoogleAccess(onError = {
+        busy = false
+        error = it
+    })
+    if (account.signedIn && !account.needsSignIn) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Done, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(account.email.ifBlank { tr("Signed in") }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+        }
+        return
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val press = remember { MutableInteractionSource() }
+        Row(
+            Modifier
+                .pressGive(press)
+                .buttonGlass(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape)
+                .clickable(interactionSource = press, indication = null, enabled = !busy) {
+                    busy = true
+                    error = null
+                    access { token ->
+                        app.account.onSignedIn(token)
+                        busy = false
+                    }
+                }
+                .padding(horizontal = 18.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val ink = buttonInk(MaterialTheme.colorScheme.primary)
+            if (busy) {
+                Spinner(18.dp, ink)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(tr("Sign in with Google"), style = MaterialTheme.typography.titleSmall, color = ink)
+        }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
         }
     }
 }
 
-/** The step's main button: a full-width capsule in the accent. */
+/** The three looks, to pick right here; the one on is filled. */
 @Composable
-private fun IntroButton(label: String, busy: Boolean = false, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(MaterialTheme.colorScheme.primary)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        if (busy) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(22.dp)
-            )
-        } else {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimary
-            )
+private fun LookChoices(look: Look, ink: Color, onPick: (Look) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            Look.ORIGINAL to tr("Original"),
+            Look.SEA_GLASS to tr("Sea Glass"),
+            Look.LIQUID_GLASS to tr("Material Glass")
+        ).forEach { (option, label) ->
+            val on = option == look
+            val kind = if (on) ButtonGlass.Filled else ButtonGlass.Quiet
+            val press = remember { MutableInteractionSource() }
+            Box(
+                Modifier
+                    .pressGive(press)
+                    .buttonGlass(if (on) MaterialTheme.colorScheme.primary else ink.copy(alpha = 0.07f), CircleShape, kind)
+                    .clickable(interactionSource = press, indication = null) { if (!on) onPick(option) }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = buttonInk(if (on) MaterialTheme.colorScheme.onPrimary else ink, kind),
+                    maxLines = 1
+                )
+            }
         }
     }
-}
-
-/** The quieter choice under it: Not now, or Buy me a coffee. */
-@Composable
-private fun IntroTextButton(label: String, onClick: () -> Unit) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier
-            .padding(top = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 18.dp, vertical = 12.dp)
-    )
 }

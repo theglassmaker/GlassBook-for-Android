@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.animation.togetherWith
@@ -53,7 +53,7 @@ import com.glassbook.app.data.GoalStats
 
 /** A ring filled to [fraction], drawn from twelve o'clock. */
 @Composable
-private fun GoalRing(
+internal fun GoalRing(
     fraction: Float,
     size: Dp,
     stroke: Dp,
@@ -85,7 +85,7 @@ private fun GoalRing(
 }
 
 /** "1h 5m" or "18 min": a day's listening, short. */
-private fun minutesLabel(ms: Long): String {
+internal fun minutesLabel(ms: Long): String {
     val minutes = (ms / 60_000L).toInt()
     return if (minutes >= 60) tr("{0}h {1}m", minutes / 60, minutes % 60) else tr("{0} min", minutes)
 }
@@ -96,7 +96,7 @@ private fun minutesLabel(ms: Long): String {
  * tap it again or tap today. Anywhere else on the card sets the goal.
  */
 @Composable
-fun GoalCard(stats: GoalStats, onClick: () -> Unit) {
+fun GoalCard(stats: GoalStats, onClick: () -> Unit, showStreak: Boolean = true) {
     val accent = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
     val ink = MaterialTheme.colorScheme.onSurface
@@ -148,7 +148,7 @@ fun GoalCard(stats: GoalStats, onClick: () -> Unit) {
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = dayName.uppercase(),
+                        text = dayName,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (picked == week.today) dim else accent
                     )
@@ -162,6 +162,7 @@ fun GoalCard(stats: GoalStats, onClick: () -> Unit) {
                         fontWeight = FontWeight.Bold,
                         color = ink
                     )
+                    if (showStreak) {
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -180,6 +181,7 @@ fun GoalCard(stats: GoalStats, onClick: () -> Unit) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (stats.streak > 0) ink else dim
                         )
+                    }
                     }
                 }
             }
@@ -243,20 +245,28 @@ fun GoalCard(stats: GoalStats, onClick: () -> Unit) {
     }
 }
 
-/** Setting the daily goal: a choice of minutes, and the best streak so far. */
+/**
+ * Setting the daily goal: a choice of minutes, whether the streak shows
+ * (1.4), and the best streak so far while it does.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GoalSheet(stats: GoalStats, goalMinutes: Int, onChoose: (Int) -> Unit, onDismiss: () -> Unit) {
+fun GoalSheet(
+    stats: GoalStats,
+    goalMinutes: Int,
+    onChoose: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    showStreak: Boolean = true,
+    onShowStreak: (Boolean) -> Unit = {}
+) {
     val haptics = rememberHaptics()
-    GlassSheet(onDismiss, padded = true) {
-        Text(
-            text = tr("Daily goal"),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(16.dp))
+    SheetPanel(
+        onDismiss = onDismiss,
+        title = tr("Daily goal"),
+        subtitle = if (showStreak && stats.longest > 1) tr("Longest streak: {0} days", stats.longest) else ""
+    ) { c, _ ->
         FlowRow(
+            Modifier.padding(horizontal = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -264,30 +274,24 @@ fun GoalSheet(stats: GoalStats, goalMinutes: Int, onChoose: (Int) -> Unit, onDis
                 Pill(
                     label = minutesLabel(minutes * 60_000L),
                     active = minutes == goalMinutes,
+                    accent = c.accent,
+                    solid = true,
                     onClick = {
-                        haptics.play(Haptic.Tap)
+                        haptics.play(Haptic.Select)
                         onChoose(minutes)
                     }
                 )
             }
         }
-        if (stats.longest > 1) {
-            Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.LocalFireDepartment,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = tr("Longest streak: {0} days", stats.longest),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Start
-                )
-            }
-        }
+        Spacer(Modifier.height(16.dp))
+        PanelRow(
+            title = tr("Streak"),
+            c = c,
+            first = true,
+            last = true,
+            icon = Icons.Filled.LocalFireDepartment,
+            trailing = { AppSwitch(checked = showStreak, onCheckedChange = onShowStreak, accent = c.accent) }
+        ) { onShowStreak(!showStreak) }
+        Spacer(Modifier.height(4.dp))
     }
 }

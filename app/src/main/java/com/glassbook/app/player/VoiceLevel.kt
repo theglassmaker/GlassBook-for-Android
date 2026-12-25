@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 /**
  * How loud the voice is right now — so the wave can move with the speech.
  *
- * Cider bounces its wave to a song's beat. A book has no beat; its pulse is
+ * A music player can bounce its wave to a song's beat. A book has no beat; its pulse is
  * the narrator's voice. This reads the audio as it passes through ExoPlayer's own
  * pipeline (a TeeAudioProcessor: the audio goes through untouched, this gets a
  * read-only copy) and turns it into a 0–1 level. No microphone permission,

@@ -66,7 +66,9 @@ data class SavedBook(
     fun applyTo(book: Book): Book {
         val newer = lastPlayedAt > book.lastPlayedAt || book.positionMs <= 0L
         val place = if (book.durationMs > 0) positionMs.coerceAtMost(book.durationMs) else positionMs
-        val marks = (book.bookmarks + bookmarks.filter { mark ->
+        // One renamed on another phone takes its newer name.
+        val here = book.bookmarks.map { mark -> bookmarks.firstOrNull { it.id == mark.id && it.editedAt > mark.editedAt }?.let { mark.copy(label = it.label, editedAt = it.editedAt) } ?: mark }
+        val marks = (here + bookmarks.filter { mark ->
             book.bookmarks.none { it.id == mark.id || kotlin.math.abs(it.positionMs - mark.positionMs) < 1_000 }
         }).sortedBy { it.positionMs }
         val matched = asin != null && book.asin == null
@@ -88,7 +90,7 @@ data class SavedBook(
             // Uploaded from another phone: this copy is the same book in Drive.
             driveFolder = book.driveFolder.ifBlank { driveFolder },
             driveFiles = if (book.driveFolder.isBlank()) driveFiles.map { it.id } else book.driveFiles,
-            driveCover = book.driveCover.ifBlank { driveCover }
+            driveCover = if (book.driveFolder.isBlank() && driveFolder.isNotBlank()) driveCover.ifBlank { book.driveCover } else book.driveCover.ifBlank { driveCover }
         )
     }
 
@@ -142,6 +144,7 @@ data class SavedBook(
                     put("positionMs", m.positionMs)
                     put("label", m.label)
                     put("createdAt", m.createdAt)
+                    if (m.editedAt > 0L) put("editedAt", m.editedAt)
                 })
             }
         })
@@ -150,12 +153,13 @@ data class SavedBook(
         series?.let { put("series", it) }
         genre?.let { put("genre", it) }
         description?.let { put("description", it) }
+        // A book that isn't in Drive has a small cover there (1.5), for a TV to show.
+        if (driveCover.isNotBlank()) put("driveCover", driveCover)
         if (driveFolder.isNotBlank()) {
             put("driveFolder", driveFolder)
             put("driveFiles", JSONArray().apply {
                 driveFiles.forEach { f -> put(JSONObject().put("id", f.id).put("name", f.name).put("durationMs", f.durationMs)) }
             })
-            if (driveCover.isNotBlank()) put("driveCover", driveCover)
             // Only a Drive book needs its chapters carried: anywhere else the
             // file has them.
             if (chapters.isNotEmpty()) put("chapters", JSONArray().apply {
@@ -217,7 +221,8 @@ data class SavedBook(
                         id = m.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
                         positionMs = m.optLong("positionMs").coerceAtLeast(0L),
                         label = m.optString("label"),
-                        createdAt = m.optLong("createdAt")
+                        createdAt = m.optLong("createdAt"),
+                        editedAt = m.optLong("editedAt")
                     )
                 },
                 asin = text("asin"),
@@ -250,6 +255,11 @@ data class SavedBook(
             )
         }
 
+        /** What the account calls a book, on every phone and TV: for its listening time (1.5). */
+        fun sharedName(book: Book): String =
+            if (book.driveFolder.isNotBlank()) "drive-" + book.driveFolder
+            else book.backupFile().ifBlank { "${norm(book.title)}|${norm(book.author)}" }
+
         private fun norm(s: String): String = s.lowercase().filter { it.isLetterOrDigit() }
     }
 }
@@ -260,7 +270,9 @@ data class SavedBook(
  */
 fun Book.backupFile(): String {
     // A book from Drive has no file of its own here; it's found by its folder there.
-    if (uri.startsWith(DRIVE_SCHEME)) return ""
+    // One Android found has only a number for a name (DeviceBooks). Both are
+    // known by their title and author instead.
+    if (uri.startsWith(DRIVE_SCHEME) || uri.startsWith(DeviceBooks.MEDIA)) return ""
     val path = runCatching { java.net.URLDecoder.decode(uri.replace("+", "%2B"), "UTF-8") }.getOrDefault(uri)
     // A document address ends ".../document/primary:Audiobooks/Dune/01.mp3".
     val tail = path.substringAfterLast("/document/").substringAfter(':')

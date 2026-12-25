@@ -4,8 +4,15 @@
 /.idea
 /.kotlin
 /local.properties
+# The TV's sign-in client, from Google Cloud
+client_secret*.json
 *.iml
 .DS_Store
 /captures
 *.jks
 *.keystore
+# The on-device engine, fetched by the build (1.4)
+/app/libs/
+
+# Promo kit: the phone frame is Xiaomi artwork, kept off GitHub
+docs/promo-kit/

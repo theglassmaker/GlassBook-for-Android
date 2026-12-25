@@ -1,13 +1,7 @@
 package com.glassbook.app.ui
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import android.util.LruCache
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,145 +29,81 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import com.glassbook.app.R
-import com.glassbook.app.data.CoverStore
-import com.glassbook.app.ui.theme.LocalIsDark
-import com.glassbook.app.ui.theme.Orange500
-import com.glassbook.app.ui.theme.OrangeLight
+import com.glassbook.app.data.ImageStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-val LocalCoverStore = staticCompositionLocalOf<CoverStore> { error("No CoverStore") }
-
-/** The store's covers by URL, and pictures in update notes (1.0: GlassCast's loader, in place of Coil). */
-val LocalImageStore = staticCompositionLocalOf<com.glassbook.app.data.ImageStore> { error("No ImageStore") }
-
-/** Set by GlassBookApp: the one ImageStore, for code that has a path but no composition. */
-@Volatile
-internal var remoteImages: com.glassbook.app.data.ImageStore? = null
-
-/** What reads on the pale chrome. */
-val ChromeInk = Color(0xFF16141A)
+val LocalImageStore = staticCompositionLocalOf<ImageStore> { error("No ImageStore") }
 
 /**
- * The tab bar's pale version, for a dark page (see GlassBookRoot, chromeMix):
- * the mini player's pale card is [ArtworkColors.chromeButton], and the bar
- * sits a step lighter under it, so the two still stack as one object.
- */
-val ArtworkColors.chromeBarPale: Color
-    get() = accent.withHsl({ it.coerceIn(0.16f, 0.48f) }, { 0.90f })
-
-/** GlassCast's names, for code shared with it: GlassBook's player has no mesh, so these are the page's own colors. */
-val ArtworkColors.meshAccent: Color get() = accent
-val ArtworkColors.mesh: List<Color> get() = listOf(background, wash, elevated, accent)
-
-/**
- * An accent made fit to be the whole app's primary for this theme (dynamic
- * color): saturated enough to be a color, and light or deep enough to read on
- * the app's own ground.
- */
-fun themeAccent(accent: Color, darkTheme: Boolean): Color = accent.withHsl(
-    saturation = { it.coerceIn(0.50f, 0.95f) },
-    lightness = { if (darkTheme) it.coerceIn(0.56f, 0.74f) else it.coerceIn(0.28f, 0.42f) }
-)
-
-/*
- * Covers by URL: the store's books in Discover, Search and the store page.
- * Everything that takes a cover path (Artwork, the palette, the backdrop)
- * takes a URL too, and fetches it through the ImageStore (GlassCast's: a disk
- * cache, decoded at about the drawn size, as a software bitmap so the palette
- * can read its pixels, and one instance per URL and size so a page you return
- * to shows its covers on the first frame).
- */
-
-fun isRemoteCover(path: String?): Boolean =
-    path != null && (path.startsWith("https://") || path.startsWith("http://"))
-
-/** Cache only. Safe on the main thread. */
-internal fun peekCover(store: CoverStore, path: String?, px: Int): Bitmap? =
-    if (isRemoteCover(path)) remoteImages?.peek(path!!, px) else store.peek(path, px)
-
-/** A cover by file path or URL, decoded at about [px]. Suspends; never call it in composition. */
-internal suspend fun loadCover(context: Context, store: CoverStore, path: String?, px: Int): Bitmap? {
-    if (path.isNullOrBlank()) return null
-    if (!isRemoteCover(path)) return withContext(Dispatchers.IO) { store.load(path, px) }
-    val images = remoteImages ?: (context.applicationContext as? com.glassbook.app.GlassBookApp)?.images ?: return null
-    return images.load(path, px)
-}
-
-/**
- * A book's colors, as a finished set rather than raw swatches for each screen
- * to interpret.
+ * A finished palette, not a bag of swatches for each caller to interpret.
  *
- * **Hue and saturation come from the cover; lightness is pinned by the
- * theme.** The page is legible by construction, and the hue is what makes it
- * this book's page. On top of the version GlassBook had, this brings over what
- * GlassCast fixed since:
+ * The previous version handed out raw extracted colors and let every screen
+ * clamp them for its own background. That is unpredictable by construction: a
+ * dark cover produced a legible page and a bright one produced highlighter red,
+ * and each new failing cover earned another clamp bolted onto the last.
  *
- * - **Chroma, not HSL saturation.** HSL calls a pale cream half saturated;
- *   ranked by that, a cream won the accent and turned olive. Chroma is the
- *   distance between a color's strongest and weakest channel, which is what
- *   the eye reads as "colorful". Under 0.14 a color is a neutral.
- * - **Hue families.** The quantizer hands a cover's main color back as several
- *   near-identical swatches, each with a small share, so swatches are pooled
- *   into 30° families, neutrals in a family of their own, before anything is
- *   ranked.
- * - **Ground** is the biggest colored family, as long as color is at least a
- *   fifth of the cover. Otherwise the cover is mostly black, white or gray and
- *   the page stays neutral.
- * - **Accent** is the family with the best chroma × √population among those
- *   covering 4% of the cover (then 1.5%; below that, orange). The square root
- *   stops a huge flat area winning on size alone without letting a speck win.
- * - **No gray is inflated into a hue**: saturation is capped so the result is
- *   never more than 1.5× as colorful as its source, and a neutral source stays
- *   under 0.08.
- * - **Yellows turn gold** at every lightness. Audiobook covers are full of
- *   yellow type, and yellow at a pinned lightness is either a highlighter or
- *   khaki.
+ * Inverted here. **Hue and saturation carry the identity; lightness is pinned
+ * by the theme.** Dark lands near L 0.13, light near L 0.91, always. The page is
+ * legible by construction, and the hue is what makes it this book's page —
+ * which is the part anyone actually recognizes.
  */
 @Immutable
 data class ArtworkColors(
-    /** The page ground: L 0.13 dark, 0.91 light. */
+    /** The page ground. */
     val background: Color,
-    /** What the cover's bottom edge blurs down to. See [bottomEdgeColor]. */
+    /** What the artwork's bottom edge blurs down to. See [bottomEdgeColor]. */
     val wash: Color,
-    /** Pills and buttons on [background]: L 0.22 dark, 0.83 light. */
+    /** Pills, chips and glass buttons sitting on [background]. */
     val elevated: Color,
-    /** Play, scrubber, links. */
+    /** Play, scrubber fill, links. */
     val accent: Color,
     val content: Color,
     val contentVariant: Color,
     val divider: Color,
-    /** The mini player's card. Dark in both themes, in the cover's hue. */
-    val chromeSurface: Color,
-    /** The tab bar: the same hue, a step darker, so the two stack as one object. */
-    val chromeBar: Color,
-    /** The player's pull-up panel. */
-    val panelSurface: Color,
-    /** Filled buttons on the chrome: a pale tone of the accent. Cider's pink pill. */
-    val chromeButton: Color,
+    /**
+     * Four colors for the player's mesh, kept near the cover's true lightness
+     * rather than pinned by the theme.
+     *
+     * A book's page wants a theme-pinned ground: it has a list, it has to be
+     * legible, and it sits next to the rest of the app. The player is a poster —
+     * it fills the screen, it carries no list, and pinning its lightness flattens
+     * exactly the thing that made it worth looking at. Different jobs, different
+     * clamps.
+     */
+    val mesh: List<Color>,
+    /** The mesh floor: the cover's dominant color, extremes pulled back only. */
+    val meshBase: Color,
+    /** Black or white, whichever reads on [meshBase]. */
+    val onMesh: Color,
+    /** [accent] re-clamped for contrast against [meshBase], not the app ground. */
+    val meshAccent: Color,
+    /** Cards on a book's page: kept apart from the cover's blur. Unspecified → [elevated]. */
+    val card: Color = Color.Unspecified,
+    /** The cover's bottom edge just as it is, before [wash] is made of it (see [bottomEdgeColor]). */
+    val foot: Color = Color.Unspecified,
+    /** And its top edge, which the player's status bar is over. */
+    val head: Color = Color.Black,
+    /** Material Glass on the TV: the tones all of these are, for what's drawn as chrome. */
+    val tones: com.glassbook.app.ui.liquid.GlassTones? = null,
     /**
      * The color around the cover's edges, as printed: its background. Null when
      * the edges are too mixed to have one. See [playButton].
@@ -197,138 +128,89 @@ data class ArtworkColors(
     }
 }
 
-private const val PALETTE_PX = 128
-private const val NEUTRAL_CHROMA = 0.14f
+/** How far a Play button has to stand out from its page. */
 private const val PLAY_CONTRAST = 1.6f
 
-/** The shape every caller gets before the cover has been read. */
-private fun neutralColors(dark: Boolean): ArtworkColors {
-    val brand = if (dark) Orange500 else OrangeLight
-    return if (dark) {
-        ArtworkColors(
-            background = Color(0xFF17171B),
-            wash = Color(0xFF202027),
-            elevated = Color(0xFF2C2C33),
-            accent = brand,
-            content = Color.White,
-            contentVariant = Color.White.copy(alpha = 0.80f),
-            divider = Color.White.copy(alpha = 0.12f),
-            chromeSurface = Color(0xFF34343A),
-            chromeBar = Color(0xFF232227),
-            panelSurface = Color(0xFF1E1E22),
-            chromeButton = Color(0xFFFFD199)
-        )
-    } else {
-        ArtworkColors(
-            background = Color(0xFFF3F3F5),
-            wash = Color(0xFFE7E7EB),
-            elevated = Color(0xFFDCDCE2),
-            accent = brand,
-            content = Color(0xFF101014),
-            contentVariant = Color(0xFF101014).copy(alpha = 0.70f),
-            divider = Color(0xFF101014).copy(alpha = 0.10f),
-            chromeSurface = Color(0xFF34343A),
-            chromeBar = Color(0xFF232227),
-            panelSurface = Color(0xFF1E1E22),
-            chromeButton = Color(0xFFFFD199)
-        )
-    }
-}
+private const val PALETTE_PX = 160
 
-private val paletteCache = object : LruCache<String, ArtworkColors>(128) {}
-
-/** Colors for a cover in light or dark, from the cache only. Never decodes. */
-fun peekArtworkColors(path: String?, dark: Boolean): ArtworkColors? =
-    path?.let { paletteCache.get("$it@${if (dark) "d" else "l"}") }
-
-/**
- * Colors for a cover, and whether they were already known.
- *
- * Never decodes in composition: the first frame gets the cache's answer (or
- * the neutral set), the read happens off the main thread. When the answer was
- * cached up front, callers snap rather than crossfade; there's nothing to
- * fade from, and animating anyway just delays a surface that could already be
- * right. Only a cover seen for the first time fades in.
- */
-@Composable
-fun rememberArtworkPalette(path: String?, dark: Boolean = LocalIsDark.current): Pair<ArtworkColors, Boolean> {
-    val store = LocalCoverStore.current
-    val context = LocalContext.current
-    val key = "${path.orEmpty()}@${if (dark) "d" else "l"}"
-    val seed = remember(key) { path?.let { paletteCache.get(key) } }
-    val knownUpFront = remember(key) { seed != null }
-    var colors by remember(key) { mutableStateOf(seed ?: neutralColors(dark)) }
-
-    LaunchedEffect(key) {
-        if (path.isNullOrBlank() || paletteCache.get(key) != null) return@LaunchedEffect
-        val extracted = withContext(Dispatchers.Default) {
-            val bitmap = loadCover(context, store, path, PALETTE_PX) ?: return@withContext null
-            runCatching { extract(bitmap, dark) }.getOrNull()
-        } ?: return@LaunchedEffect
-        paletteCache.put(key, extracted)
-        colors = extracted
-    }
-    return colors to knownUpFront
-}
-
-/** The same, every color animated: snapped when cached, a short fade when new. */
-@Composable
-fun rememberArtworkColors(path: String?, dark: Boolean = LocalIsDark.current): ArtworkColors {
-    val (target, known) = rememberArtworkPalette(path, dark)
-    val spec: AnimationSpec<Color> = if (known) snap() else tween(TINT_FADE_MS)
-    return ArtworkColors(
-        background = animateColorAsState(target.background, spec, label = "background").value,
-        wash = animateColorAsState(target.wash, spec, label = "wash").value,
-        elevated = animateColorAsState(target.elevated, spec, label = "elevated").value,
-        accent = animateColorAsState(target.accent, spec, label = "accent").value,
-        content = target.content,
-        contentVariant = target.contentVariant,
-        divider = target.divider,
-        chromeSurface = animateColorAsState(target.chromeSurface, spec, label = "chromeSurface").value,
-        chromeBar = animateColorAsState(target.chromeBar, spec, label = "chromeBar").value,
-        panelSurface = animateColorAsState(target.panelSurface, spec, label = "panel").value,
-        chromeButton = animateColorAsState(target.chromeButton, spec, label = "chromeButton").value,
-        coverBackground = target.coverBackground
+/** Sized so the pre-extraction fallback and the real answer share a shape. */
+private fun neutralColors(dark: Boolean, brand: Color): ArtworkColors = if (dark) {
+    ArtworkColors(
+        background = Color(0xFF17171B),
+        wash = Color(0xFF202027),
+        elevated = Color(0xFF2A2A31),
+        accent = brand,
+        content = Color.White,
+        contentVariant = Color.White.copy(alpha = 0.80f),
+        divider = Color.White.copy(alpha = 0.12f),
+        mesh = List(4) { Color(0xFF1E1E23) },
+        meshBase = Color(0xFF17171B),
+        onMesh = Color.White,
+        meshAccent = brand
+    )
+} else {
+    ArtworkColors(
+        background = Color(0xFFF4F4F6),
+        wash = Color(0xFFE8E8EC),
+        elevated = Color(0xFFDFDFE5),
+        accent = brand,
+        content = Color(0xFF101014),
+        contentVariant = Color(0xFF101014).copy(alpha = 0.70f),
+        divider = Color(0xFF101014).copy(alpha = 0.10f),
+        mesh = List(4) { Color(0xFFE8E8EC) },
+        meshBase = Color(0xFFF4F4F6),
+        onMesh = Color(0xFF101014),
+        meshAccent = brand
     )
 }
 
-private const val TINT_FADE_MS = 260
+private val paletteCache = object : LruCache<String, ArtworkColors>(64) {}
 
-// ------------------------------------------------------------------ extraction
+/**
+ * Colors for a cover, cached for the session.
+ *
+ * [snapWhenKnown] reports whether the answer was already in the cache. There is
+ * nothing to crossfade from when the colors were known up front, and animating
+ * anyway just puts a delay in front of a surface that could already be right —
+ * so callers snap in that case and only fade a genuinely new cover in.
+ */
+@Composable
+fun rememberArtworkColors(
+    url: String?,
+    dark: Boolean,
+    brand: Color
+): Pair<ArtworkColors, Boolean> {
+    val store = LocalImageStore.current
+    val key = "${url.orEmpty()}@${if (dark) "d" else "l"}"
+    val seed = remember(key) { paletteCache.get(key) }
+    val knownUpFront = remember(key) { seed != null }
 
-private class Family {
-    var population = 0
-    var best: Palette.Swatch? = null
-    var bestScore = -1f
-    var r = 0.0
-    var g = 0.0
-    var b = 0.0
+    var colors by remember(key) { mutableStateOf(seed ?: neutralColors(dark, brand)) }
 
-    fun add(swatch: Palette.Swatch, chroma: Float) {
-        val pop = swatch.population
-        population += pop
-        val c = Color(swatch.rgb)
-        r += c.red * pop
-        g += c.green * pop
-        b += c.blue * pop
-        val score = chroma * sqrt(pop.toFloat())
-        if (score > bestScore) {
-            bestScore = score
-            best = swatch
-        }
+    LaunchedEffect(key) {
+        if (url.isNullOrBlank() || paletteCache.get(key) != null) return@LaunchedEffect
+        val bitmap = store.load(url, PALETTE_PX) ?: return@LaunchedEffect
+        val extracted = withContext(Dispatchers.Default) { extract(bitmap, dark, brand) }
+        paletteCache.put(key, extracted)
+        colors = extracted
     }
 
-    /** The family's average, weighted by area: what it looks like as a whole. */
-    fun mean(): Color {
-        val n = population.coerceAtLeast(1).toDouble()
-        return Color((r / n).toFloat(), (g / n).toFloat(), (b / n).toFloat())
-    }
-
-    /** Its most characteristic swatch: colorful and well represented. */
-    fun representative(): Color = best?.let { Color(it.rgb) } ?: mean()
+    return colors to knownUpFront
 }
 
-private fun extract(bitmap: Bitmap, dark: Boolean): ArtworkColors {
+/** The common case: the theme decides light/dark and the brand supplies the fallback. */
+@Composable
+fun rememberArtworkColors(url: String?): Pair<ArtworkColors, Boolean> = rememberArtworkColors(
+    url = url,
+    dark = com.glassbook.app.ui.theme.LocalIsDark.current,
+    brand = com.glassbook.app.ui.theme.LocalBrandAccent.current
+)
+
+/** The colors a cover would have that was all [color]. */
+internal fun colorsOf(color: Color, dark: Boolean): ArtworkColors =
+    extract(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(color.toArgb()) }, dark, color)
+
+private fun extract(bitmap: Bitmap, dark: Boolean, brand: Color): ArtworkColors {
     /*
      * Filters cleared from the start, not only as a retry. Palette's default
      * filter drops near-black and near-white, which is how a cover four fifths
@@ -336,95 +218,228 @@ private fun extract(bitmap: Bitmap, dark: Boolean): ArtworkColors {
      * browns near skin tone, which on audiobook jackets is often the title.
      * Every pixel counts toward a family's share here.
      */
-    val found = Palette.from(bitmap).clearFilters().maximumColorCount(24).generate().swatches
-    if (found.isEmpty()) return neutralColors(dark)
+    val generated = Palette.from(bitmap).clearFilters().maximumColorCount(24).generate()
 
-    val neutral = Family()
-    val families = HashMap<Int, Family>()
-    found.forEach { swatch ->
-        val color = Color(swatch.rgb)
-        val chroma = color.chroma()
-        if (chroma < NEUTRAL_CHROMA) {
-            neutral.add(swatch, chroma)
-        } else {
-            val hue = FloatArray(3).also { ColorUtils.colorToHSL(swatch.rgb, it) }[0]
-            families.getOrPut((hue / 30f).toInt().coerceIn(0, 11)) { Family() }.add(swatch, chroma)
+    val found = generated.swatches
+    if (found.isEmpty()) return neutralColors(dark, brand)
+
+    /*
+     * Colorfulness is chroma, not HSL saturation.
+     *
+     * HSL calls a pale cream about 50% saturated — its saturation is measured
+     * against how little room there is near white. Ranked by that, the cream
+     * background of a cream-and-teal cover won the accent, and carried to an
+     * accent's lightness at the same saturation it turned olive: dark yellow
+     * reads as green. That was the chartreuse. Chroma (the RGB spread) says the
+     * same cream is nearly gray, which is what the eye sees.
+     *
+     * Swatches under [NEUTRAL_CHROMA] are neutrals — pooled into one family of
+     * their own, never the accent. The rest pool into 30° hue families.
+     *
+     * The ground (dominant) is now the biggest *family*, not the biggest single
+     * swatch. A flat color — a line of lime lettering — lands in one swatch,
+     * while a textured wall of grays is split across a dozen; the letters won
+     * and the whole page went lime. Pooled, a family's whole area counts.
+     *
+     * The accent is still chroma × √population per family (the square root
+     * lets a small vivid mark beat a large dull area without letting noise
+     * beat either), a family needs 4% of the cover to qualify, and with none
+     * that large, 1.5% — below that the cover is treated as having no accent
+     * color and stays neutral rather than promoting a speck.
+     */
+    val total = found.sumOf { it.population }.coerceAtLeast(1)
+    class Family(
+        var population: Int,
+        var best: Palette.Swatch,
+        var bestScore: Float,
+        var chroma: Float,
+        var biggest: Palette.Swatch
+    ) {
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+
+        fun count(swatch: Palette.Swatch) {
+            val c = Color(swatch.rgb)
+            r += c.red.toDouble() * swatch.population
+            g += c.green.toDouble() * swatch.population
+            b += c.blue.toDouble() * swatch.population
+        }
+
+        /** The family's average, weighted by area: what it looks like as a whole. */
+        fun mean(): Color {
+            val n = population.coerceAtLeast(1).toDouble()
+            return Color((r / n).toFloat(), (g / n).toFloat(), (b / n).toFloat())
         }
     }
-    val total = (neutral.population + families.values.sumOf { it.population }).coerceAtLeast(1)
-    val colored = total - neutral.population
+    val families = HashMap<Int, Family>() // -1 holds the neutrals
+    found.forEach { swatch ->
+        val c = Color(swatch.rgb).chroma()
+        val hsl = FloatArray(3).also { ColorUtils.colorToHSL(swatch.rgb, it) }
+        val bin = if (c < NEUTRAL_CHROMA) -1 else (hsl[0] / 30f).toInt().coerceIn(0, 11)
+        val score = c * sqrt(swatch.population.toFloat())
+        val f = families[bin]
+        if (f == null) {
+            families[bin] = Family(swatch.population, swatch, score, c, swatch).also { it.count(swatch) }
+        } else {
+            f.count(swatch)
+            f.population += swatch.population
+            if (score > f.bestScore) { f.best = swatch; f.bestScore = score; f.chroma = c }
+            if (swatch.population > f.biggest.population) f.biggest = swatch
+        }
+    }
+    fun Family.rank() = chroma * sqrt(population.toFloat())
+    val colored = families.filterKeys { it >= 0 }.values
+    // The ground is a color whenever color is at least a fifth of the cover
+    // (neutrals no more than four times all the colors together): the
+    // largest color family. Only a cover that is overwhelmingly neutral — The
+    // Broski Report is ~90% cream and teal-gray — gets a neutral page. Letting
+    // neutrals win whenever they were the biggest family (first 1.4 build)
+    // turned red-and-black-and-white covers griege and The Toast gray.
+    val neutralPopulation = families[-1]?.population ?: 0
+    val coloredPopulation = colored.sumOf { it.population }
+    val groundFamily = if (colored.isNotEmpty() && coloredPopulation * 4 >= neutralPopulation) {
+        colored.maxByOrNull { it.population }
+    } else {
+        families[-1] ?: colored.maxByOrNull { it.population }
+    }
+    val dominantSwatch = groundFamily?.biggest ?: generated.dominantSwatch ?: found.first()
+    val dominant = groundFamily?.mean() ?: Color(dominantSwatch.rgb)
+    val vibrantSwatch = colored.filter { it.population >= total * 0.04f }.maxByOrNull { it.rank() }?.best
+        ?: colored.filter { it.population >= total * 0.015f }.maxByOrNull { it.rank() }?.best
+    val vibrant = vibrantSwatch?.let { Color(it.rgb) } ?: dominant
 
-    // Ground: the biggest colored family, if color is at least a fifth of the cover.
-    val groundFamily = families.values.maxByOrNull { it.population }
-        ?.takeIf { neutral.population <= colored * 4 }
-    val ground = groundFamily?.mean() ?: neutral.mean()
-
-    // Accent: chroma × √population among families with a real share of the cover.
-    fun rank(f: Family) = f.representative().chroma() * sqrt(f.population.toFloat())
-    val accentFamily = families.values.filter { it.population >= total * 0.04f }.maxByOrNull(::rank)
-        ?: families.values.filter { it.population >= total * 0.015f }.maxByOrNull(::rank)
-    val brand = if (dark) Orange500 else OrangeLight
-    val accentSource = accentFamily?.representative()
+    // What the cover averages to — its white and black included, which the
+    // palette discards. The show page's blur is this color, more or less.
+    val average = bitmap.averageColor()
+    val averageL = FloatArray(3).also { ColorUtils.colorToHSL(average.toArgb(), it) }[2]
 
     val edge = bitmap.bottomEdgeColor()
+    val head = bitmap.bandColor(0f, 0.10f)
     val coverBackground = bitmap.edgeBackground()
 
-    val accent = accentSource?.let {
-        if (dark) it.withHsl({ s -> s.coerceAtLeast(0.55f) }, { l -> l.coerceIn(0.62f, 0.78f) })
-        else it.withHsl({ s -> s.coerceAtLeast(0.50f) }, { l -> l.coerceIn(0.30f, 0.44f) })
-    } ?: brand
+    // A neutral source gives a neutral color at any lightness. The ranges
+    // below put a floor under saturation, which on a gray or a cream lifted
+    // its faint cast into a real tint — usually yellow-green.
+    val dominantNeutral = dominant.chroma() < NEUTRAL_CHROMA
+    val vibrantNeutral = vibrant.chroma() < NEUTRAL_CHROMA
+    val edgeNeutral = edge.chroma() < NEUTRAL_CHROMA
 
-    // Chrome: the cover's hue at a fixed lightness, dark in both themes.
-    val chromeSurface = ground.withHsl({ it.coerceAtMost(0.36f) }, { 0.22f })
-    val chromeBar = ground.withHsl({ it.coerceAtMost(0.32f) }, { 0.14f })
-    val panelSurface = ground.withHsl({ it.coerceAtMost(0.30f) }, { 0.12f })
-    val chromeButton = (accentSource ?: Orange500).withHsl({ it.coerceIn(0.22f, 0.62f) }, { 0.82f })
+    // The player's set. Distinct swatches, nudged rather than clamped, over a
+    // base that keeps the cover's own lightness.
+    val meshBase = dominant.tinted(dominantNeutral, { it.coerceAtMost(0.92f) }, { it.coerceIn(0.08f, 0.93f) })
+    val distinct = found.map { Color(it.rgb) }.distinctEnough()
+    val meshColors = (if (distinct.size >= 4) distinct.take(4) else (distinct + distinct + distinct + distinct).take(4))
+        .map { it.withHsl({ s -> (s * 1.12f).coerceAtMost(1f) }, { l -> l.coerceIn(0.12f, 0.90f) }) }
+    val onMesh = if (meshBase.luminance() > 0.52f) Color(0xFF14141A) else Color(0xFFF7F7F9)
+    val meshAccent = vibrant.tinted(vibrantNeutral, 
+        { it.coerceAtLeast(0.42f) },
+        { if (meshBase.luminance() > 0.52f) it.coerceIn(0.26f, 0.46f) else it.coerceIn(0.58f, 0.76f) }
+    )
 
     return if (dark) {
         ArtworkColors(
-            background = ground.withHsl({ it.coerceIn(0.20f, 0.62f) }, { 0.13f }),
-            wash = edge.withHsl({ it.coerceIn(0.18f, 0.58f) }, { it.coerceIn(0.14f, 0.26f) }),
-            elevated = ground.withHsl({ it.coerceIn(0.20f, 0.62f) }, { 0.22f }),
-            accent = accent,
+            background = dominant.tinted(dominantNeutral, { it.coerceIn(0.20f, 0.62f) }, { 0.13f }),
+            wash = edge.tinted(edgeNeutral, { it.coerceIn(0.18f, 0.58f) }, { it.coerceIn(0.14f, 0.26f) }),
+            elevated = dominant.tinted(dominantNeutral, { it.coerceIn(0.20f, 0.62f) }, { 0.22f }),
+            // A cover with no color of its own: GlassBook's orange.
+            accent = if (vibrantSwatch == null) brand else vibrant.tinted(vibrantNeutral, { it.coerceAtLeast(0.55f) }, { it.coerceIn(0.62f, 0.78f) }),
             content = Color.White,
             // 0.80, not the usual 0.60: a tint is a colored ground, not black,
             // so secondary text needs more of the content color to separate.
             contentVariant = Color.White.copy(alpha = 0.80f),
             divider = Color.White.copy(alpha = 0.12f),
-            chromeSurface = chromeSurface,
-            chromeBar = chromeBar,
-            panelSurface = panelSurface,
-            chromeButton = chromeButton,
+            mesh = meshColors,
+            meshBase = meshBase,
+            onMesh = onMesh,
+            meshAccent = meshAccent,
+            // Lifted clear of a dark blur; otherwise the usual dark card.
+            card = dominant.tinted(dominantNeutral, 
+                { it.coerceIn(0.20f, 0.62f) },
+                { if (averageL < 0.42f) (averageL + 0.16f).coerceIn(0.24f, 0.40f) else 0.22f }
+            ),
+            foot = edge,
+            head = head,
             coverBackground = coverBackground
         )
     } else {
         ArtworkColors(
-            background = ground.withHsl({ it.coerceIn(0.16f, 0.52f) }, { 0.91f }),
-            wash = edge.withHsl({ it.coerceIn(0.14f, 0.48f) }, { it.coerceIn(0.78f, 0.90f) }),
-            elevated = ground.withHsl({ it.coerceIn(0.16f, 0.52f) }, { 0.83f }),
-            accent = accent,
+            background = dominant.tinted(dominantNeutral, { it.coerceIn(0.16f, 0.52f) }, { 0.91f }),
+            wash = edge.tinted(edgeNeutral, { it.coerceIn(0.14f, 0.48f) }, { it.coerceIn(0.78f, 0.90f) }),
+            elevated = dominant.tinted(dominantNeutral, { it.coerceIn(0.16f, 0.52f) }, { 0.83f }),
+            accent = if (vibrantSwatch == null) brand else vibrant.tinted(vibrantNeutral, { it.coerceAtLeast(0.50f) }, { it.coerceIn(0.30f, 0.44f) }),
             content = Color(0xFF101014),
             contentVariant = Color(0xFF101014).copy(alpha = 0.70f),
             divider = Color(0xFF101014).copy(alpha = 0.10f),
-            chromeSurface = chromeSurface,
-            chromeBar = chromeBar,
-            panelSurface = panelSurface,
-            chromeButton = chromeButton,
+            mesh = meshColors,
+            meshBase = meshBase,
+            onMesh = onMesh,
+            meshAccent = meshAccent,
+            // A light pastel, a little under a light blur so it never dissolves
+            // into it. It used to sit 16% under, which on a light cover made
+            // mid-tone cards (The Toast's slate, Trixie & Katya's brick red).
+            card = dominant.tinted(dominantNeutral, 
+                { it.coerceIn(0.14f, 0.40f) },
+                { if (averageL > 0.60f) (averageL - 0.06f).coerceIn(0.78f, 0.84f) else 0.83f }
+            ),
+            foot = edge,
+            head = head,
             coverBackground = coverBackground
         )
     }
 }
 
+/** The mean color of the whole bitmap, from an 8×8 reduction. */
+private fun android.graphics.Bitmap.averageColor(): Color {
+    val small = android.graphics.Bitmap.createScaledBitmap(this, 8, 8, true)
+    var r = 0L
+    var g = 0L
+    var b = 0L
+    for (y in 0 until 8) for (x in 0 until 8) {
+        val px = small.getPixel(x, y)
+        r += android.graphics.Color.red(px)
+        g += android.graphics.Color.green(px)
+        b += android.graphics.Color.blue(px)
+    }
+    if (small !== this) small.recycle()
+    return Color(r / 64f / 255f, g / 64f / 255f, b / 64f / 255f)
+}
+
+/** Drop near-duplicates, so the mesh's blobs don't collapse into one wash. */
+private fun List<Color>.distinctEnough(): List<Color> {
+    val kept = mutableListOf<Color>()
+    forEach { candidate ->
+        if (kept.none { it.isCloseTo(candidate) }) kept += candidate
+    }
+    return kept
+}
+
+private fun Color.isCloseTo(other: Color): Boolean {
+    val a = FloatArray(3).also { ColorUtils.colorToHSL(toArgb(), it) }
+    val b = FloatArray(3).also { ColorUtils.colorToHSL(other.toArgb(), it) }
+    val hueGap = kotlin.math.abs(a[0] - b[0]).let { minOf(it, 360f - it) }
+    return hueGap < 15f && kotlin.math.abs(a[2] - b[2]) < 0.12f
+}
+
 /**
- * The flat mean of the cover's bottom 18%: what a blur wide enough to lose the
- * picture leaves at that edge. A mean, not a swatch, on purpose. A blur has no
- * idea which color matters, so the page under the cover has to match what the
- * blur produced, not what the picture is about.
+ * The flat mean of the artwork's bottom 18% — what a blur wide enough to lose
+ * the picture actually leaves behind at that edge.
+ *
+ * A mean and not a quantised swatch, deliberately: a blur has no notion of
+ * which color is important, so the page has to match what the blur *produced*,
+ * not what the picture is about. Start the page from this where the artwork
+ * ends and it reads as the blur carrying on rather than a second surface
+ * starting.
  */
-private fun Bitmap.bottomEdgeColor(): Color {
-    val band = (height * 0.18f).toInt().coerceIn(1, height)
+private fun Bitmap.bottomEdgeColor(): Color = bandColor(0.82f, 0.18f)
+
+/** The mean of the band across this that starts [from] of the way down and is [tall] of its height. */
+private fun Bitmap.bandColor(from: Float, tall: Float): Color {
+    val band = (height * tall).toInt().coerceIn(1, height)
+    val top = (height * from).roundToInt().coerceIn(0, height - band)
     val pixels = IntArray(width * band)
-    getPixels(pixels, 0, width, 0, height - band, width, band)
+    getPixels(pixels, 0, width, 0, top, width, band)
+
     var r = 0L
     var g = 0L
     var b = 0L
@@ -436,6 +451,138 @@ private fun Bitmap.bottomEdgeColor(): Color {
     val n = pixels.size.coerceAtLeast(1)
     return Color((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
 }
+
+internal fun Color.withHsl(
+    saturation: (Float) -> Float,
+    lightness: (Float) -> Float
+): Color {
+    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(toArgb(), it) }
+    val sourceChroma = chroma()
+    val l = lightness(hsl[2]).coerceIn(0f, 1f)
+    var s = saturation(hsl[1]).coerceIn(0f, 1f)
+    // Keep the result's chroma near the source's. Moving a light color toward
+    // mid lightness at the same saturation multiplies its chroma — a cream at
+    // 0.9 becomes a strong khaki at 0.4. Up to 1.5× is allowed, so real colors
+    // still get their lift; a near-gray can't be inflated into a hue.
+    val room = 1f - abs(2f * l - 1f)
+    if (room > 0.001f) s = s.coerceAtMost(sourceChroma * 1.5f / room)
+    // Yellows turn toward gold at every lightness. Dark, a yellow reads as
+    // olive-green; light, on the dark theme, a lemon is a highlighter, and the
+    // containers tinted from it go olive on dark gray. Gold stays warm.
+    var h = hsl[0]
+    if (s * room >= 0.06f && h in 45f..75f) h = 40f + (h - 45f) * 0.3f
+    return Color(ColorUtils.HSLToColor(floatArrayOf(h, s, l)))
+}
+
+/** [withHsl], but a [neutral] source keeps at most a faint cast. */
+private fun Color.tinted(
+    neutral: Boolean,
+    saturation: (Float) -> Float,
+    lightness: (Float) -> Float
+): Color = withHsl({ if (neutral) it.coerceAtMost(0.08f) else saturation(it) }, lightness)
+
+/** The RGB spread, 0–1: how far from gray a color actually looks. */
+internal fun Color.chroma(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
+
+/** Below this chroma a swatch is treated as a neutral (a cream is ~0.09). */
+private const val NEUTRAL_CHROMA = 0.14f
+
+fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+/*
+ * Chrome colors — the mini player, tab bar and player panel.
+ *
+ * Dark: they're the player's surfaces, and the player is
+ * dark. Over a dark page the mini player and tab bar turn to their pale
+ * versions ([chromeButton], [chromeBarPale]) so they still stand out (see
+ * GlassBookRoot, chromeMix). What changes with the episode is the hue. Each is the
+ * cover's own color pushed to a fixed lightness, so a red cover gives a deep
+ * red bar and a gray one a neutral charcoal — the same rule that makes the
+ * pages legible, applied to the chrome.
+ */
+/** The mini player's card: light enough to sit above the bar. */
+val ArtworkColors.chromeSurface: Color
+    get() = tones?.cardHigh ?: meshBase.withHsl({ it.coerceAtMost(0.36f) }, { 0.22f })
+
+/** The tab bar: the same hue a step darker, so the two stack as one object. */
+val ArtworkColors.chromeBar: Color
+    get() = tones?.card ?: meshBase.withHsl({ it.coerceAtMost(0.32f) }, { 0.14f })
+
+/** A pale tone of the accent for filled buttons on the chrome. */
+val ArtworkColors.chromeButton: Color
+    get() = tones?.primary ?: meshAccent.withHsl({ it.coerceIn(0.22f, 0.62f) }, { 0.82f })
+
+/**
+ * The tab bar's pale version, for a dark page (see GlassBookRoot, chromeMix):
+ * the mini player's pale card is [chromeButton], and the bar sits a step
+ * lighter under it, so the two still stack as one object.
+ */
+val ArtworkColors.chromeBarPale: Color
+    get() = meshAccent.withHsl({ it.coerceIn(0.16f, 0.48f) }, { 0.90f })
+
+/** What reads on the pale chrome. */
+val ChromeInk = Color(0xFF16141A)
+
+/** The chrome's colors for a cover whose color is [color], by the rules above. */
+internal class ChromeColors(val surface: Color, val bar: Color, val button: Color)
+
+/** For the welcome tour's made-up covers, which have a color rather than a picture to read one from. */
+internal fun chromeColorsFor(color: Color) = ChromeColors(
+    surface = color.withHsl({ it.coerceAtMost(0.36f) }, { 0.22f }),
+    bar = color.withHsl({ it.coerceAtMost(0.32f) }, { 0.14f }),
+    button = color.withHsl({ it.coerceIn(0.22f, 0.62f) }, { 0.82f })
+)
+
+/** The player's pull-up panel: darker again, and opaque enough to read on. */
+val ArtworkColors.panelSurface: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.30f) }, { 0.12f })
+
+/*
+ * The ⋯ menu's tray in the cover's colors (2.3, with dynamic color on): at
+ * night the cover's hue deep and quiet, between the panel and the mini
+ * player; by day a pale wash of it, the tiles and buttons
+ * a step and two deeper. A gray cover gives a gray tray either way (withHsl
+ * keeps a near-gray from turning into a hue).
+ */
+val ArtworkColors.menuTray: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.34f) }, { 0.165f })
+
+/** The tray's accent at night: the cover's accent, light enough to read on [menuTray]. */
+val ArtworkColors.menuAccentDark: Color
+    get() = meshAccent.withHsl({ it.coerceIn(0.30f, 0.70f) }, { 0.76f })
+
+// By day (2.3's last round): a step more of the cover than the first
+// round's, which read as white on most covers, about as much color as
+// Glass's pale pane carries.
+val ArtworkColors.menuTrayLight: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.55f) }, { 0.945f })
+
+val ArtworkColors.menuTileLight: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.50f) }, { 0.90f })
+
+val ArtworkColors.menuButtonLight: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.48f) }, { 0.85f })
+
+val ArtworkColors.menuButtonOnLight: Color
+    get() = meshAccent.withHsl({ it.coerceIn(0.25f, 0.55f) }, { 0.78f })
+
+/** Type on the pale tray: near-black with a little of the cover in it. */
+val ArtworkColors.menuInkLight: Color
+    get() = meshBase.withHsl({ it.coerceAtMost(0.30f) }, { 0.10f })
+
+/** The tray's accent by day: the cover's accent, dark enough to read on [menuTrayLight]. */
+val ArtworkColors.menuAccentLight: Color
+    get() = meshAccent.withHsl({ it.coerceIn(0.35f, 0.80f) }, { 0.36f })
+
+/**
+ * Re-clamp an artwork accent for the app's own ground, which is not the
+ * player's. Skipping this puts a 0.7-lightness yellow tuned for a dark player
+ * onto a white library screen, where it is a highlighter.
+ */
+fun themeAccent(accent: Color, darkTheme: Boolean): Color = accent.withHsl(
+    saturation = { it.coerceIn(0.50f, 0.95f) },
+    lightness = { if (darkTheme) it.coerceIn(0.56f, 0.74f) else it.coerceIn(0.28f, 0.42f) }
+)
 
 /**
  * The cover's background color, read from a band around its edges.
@@ -518,270 +665,6 @@ private class EdgeGroup(val bins: List<Int>, val weight: Double) {
 }
 
 /**
- * The palette's one color transform: new saturation and lightness, the hue
- * kept, with two guards.
- *
- * Saturation is capped so the result's chroma is at most 1.5× the source's,
- * and a neutral source stays under 0.08: a gray cover gets a gray page, not a
- * made-up tint. Yellows (45–75°) are turned toward gold, at every lightness.
- */
-internal fun Color.withHsl(saturation: (Float) -> Float, lightness: (Float) -> Float): Color {
-    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(toArgb(), it) }
-    val sourceChroma = chroma()
-    val l = lightness(hsl[2]).coerceIn(0f, 1f)
-    var s = saturation(hsl[1]).coerceIn(0f, 1f)
-    val room = 1f - abs(2f * l - 1f)
-    if (room > 0.001f) s = s.coerceAtMost(sourceChroma * 1.5f / room)
-    if (sourceChroma < NEUTRAL_CHROMA) s = s.coerceAtMost(0.08f)
-    var h = hsl[0]
-    if (s * room >= 0.06f && h in 45f..75f) h = 40f + (h - 45f) * 0.3f
-    return Color(ColorUtils.HSLToColor(floatArrayOf(h, s, l)))
-}
-
-internal fun Color.chroma(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
-
-/**
- * Near-black or white, whichever reads on [fill]. The crossover sits a little
- * above the point of equal contrast, so a saturated orange or blue keeps a
- * white glyph and only pale fills take a dark one.
- */
-fun glyphOn(fill: Color): Color = if (fill.luminance() > 0.30f) Color(0xFF16161A) else Color.White
-
-private fun contrast(a: Color, b: Color): Float {
-    val la = a.luminance()
-    val lb = b.luminance()
-    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
-}
-
-// ------------------------------------------------------------------ text over a cover's blur
-
-/**
- * A cover's average color, as its blur shows it: over the whole cover, its
- * right half (where a card's text sits beside the cover), and its lower part
- * (where a page header's title sits as the blur fades out).
- */
-@Immutable
-data class CoverTone(val whole: Color, val right: Color, val lower: Color)
-
-private val toneCache = object : LruCache<String, CoverTone>(256) {}
-
-/** The cover's tone, measured once off the main thread and cached; null until then. */
-@Composable
-fun rememberCoverTone(path: String?): CoverTone? {
-    val store = LocalCoverStore.current
-    val context = LocalContext.current
-    var tone by remember(path) { mutableStateOf(path?.let { toneCache.get(it) }) }
-    LaunchedEffect(path) {
-        if (tone != null || path.isNullOrBlank()) return@LaunchedEffect
-        val measured = withContext(Dispatchers.Default) {
-            val bitmap = loadCover(context, store, path, 48) ?: return@withContext null
-            runCatching { measureTone(bitmap) }.getOrNull()
-        } ?: return@LaunchedEffect
-        toneCache.put(path, measured)
-        tone = measured
-    }
-    return tone
-}
-
-private fun measureTone(bitmap: Bitmap): CoverTone {
-    val n = 24
-    val small = Bitmap.createScaledBitmap(bitmap, n, n, true)
-    val px = IntArray(n * n)
-    small.getPixels(px, 0, n, 0, 0, n, n)
-    fun average(include: (x: Int, y: Int) -> Boolean): Color {
-        var r = 0L
-        var g = 0L
-        var b = 0L
-        var count = 0
-        for (y in 0 until n) for (x in 0 until n) {
-            if (!include(x, y)) continue
-            val c = px[y * n + x]
-            r += (c shr 16) and 0xFF
-            g += (c shr 8) and 0xFF
-            b += c and 0xFF
-            count++
-        }
-        val k = count.coerceAtLeast(1)
-        return Color((r / k).toInt(), (g / k).toInt(), (b / k).toInt())
-    }
-    return CoverTone(
-        whole = average { _, _ -> true },
-        right = average { x, y -> x >= n / 2 && y in n / 5 until n * 4 / 5 },
-        lower = average { _, y -> y >= n * 3 / 5 }
-    )
-}
-
-/**
- * Colors for text that sits on a cover's own blur: a ground, a veil laid over
- * the blur, and ink that reads on it.
- *
- * 0.7 took text colors from the theme alone, so in light mode a black cover
- * like The Wax Child put near-black text on a near-black blur. Now the choice
- * comes from what's really under the text: the cover's measured tone there.
- * It leans toward the theme (in dark mode only a light cover gets dark text;
- * in light mode only a dark cover gets white), and the veil darkens or lightens
- * the blur toward whichever ink won, so a busy cover still leaves a margin.
- * The accent is checked against the ground too, and gives way to the plain
- * ink if it wouldn't read.
- */
-@Immutable
-data class CoverInk(
-    val ground: Color,
-    val veil: Color,
-    val content: Color,
-    val contentVariant: Color,
-    val accent: Color,
-    val onAccent: Color,
-    val whiteText: Boolean
-)
-
-/** For a card that's the cover's blur all over, with its text beside the cover (the right half). */
-@Composable
-fun rememberCardInk(path: String?): CoverInk {
-    val themeDark = LocalIsDark.current
-    val tone = rememberCoverTone(path)
-    val (onDark, _) = rememberArtworkPalette(path, dark = true)
-    val (onLight, _) = rememberArtworkPalette(path, dark = false)
-    return remember(tone, onDark, onLight, themeDark) {
-        val under = tone?.right ?: if (themeDark) Color(0xFF2C2C33) else Color(0xFFDCDCE2)
-        val whiteText = under.luminance() < if (themeDark) 0.40f else 0.12f
-        val veil = if (whiteText) Color.Black.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.52f)
-        inkFor(veil.compositeOver(under), veil, whiteText, onDark, onLight)
-    }
-}
-
-/**
- * For a page header's text, where the cover's blur is fading into the page:
- * [share] is how much of the blur is left at that line (the title sits higher
- * in the fade than the author, the author higher than the details).
- */
-@Composable
-fun rememberHeaderInk(path: String?, page: Color, share: Float): CoverInk {
-    val themeDark = LocalIsDark.current
-    val tone = rememberCoverTone(path)
-    val (onDark, _) = rememberArtworkPalette(path, dark = true)
-    val (onLight, _) = rememberArtworkPalette(path, dark = false)
-    return remember(tone, page, share, onDark, onLight, themeDark) {
-        val under = tone?.lower?.let { lerp(page, it, share) } ?: page
-        val white = contrast(Color.White, under)
-        val dark = contrast(InkDark, under)
-        // Ties go to the theme's own ink, so a header doesn't flip on a close call.
-        val whiteText = if (themeDark) white >= dark * 0.8f else white > dark * 1.25f
-        inkFor(under, Color.Transparent, whiteText, onDark, onLight)
-    }
-}
-
-private val InkDark = Color(0xFF101014)
-
-private fun inkFor(ground: Color, veil: Color, whiteText: Boolean, onDark: ArtworkColors, onLight: ArtworkColors): CoverInk {
-    val p = if (whiteText) onDark else onLight
-    val accent = if (contrast(p.accent, ground) >= 3f) p.accent else p.content
-    return CoverInk(
-        ground = ground,
-        veil = veil,
-        content = p.content,
-        contentVariant = p.contentVariant,
-        accent = accent,
-        onAccent = glyphOn(accent),
-        whiteText = whiteText
-    )
-}
-
-// ------------------------------------------------------------------ the corner check
-
-/**
- * Mean luminance of the bottom-right 38% of a cover: the region a corner
- * button covers. A cover with a bright Audible stripe in that corner gave a
- * yellow button on a yellow stripe, because the accent comes from the whole
- * jacket.
- */
-fun cornerLuminance(bitmap: Bitmap?): Float? {
-    if (bitmap == null) return null
-    return runCatching {
-        val w = (bitmap.width * 0.38f).toInt().coerceIn(1, bitmap.width)
-        val h = (bitmap.height * 0.38f).toInt().coerceIn(1, bitmap.height)
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, bitmap.width - w, bitmap.height - h, w, h)
-        var sum = 0.0
-        pixels.forEach { sum += ColorUtils.calculateLuminance(it or (0xFF shl 24)) }
-        (sum / pixels.size.coerceAtLeast(1)).toFloat()
-    }.getOrNull()
-}
-
-/** The accent where it reads against that corner; otherwise a plain white or near-black. */
-fun visibleOn(accent: Color, against: Float?): Pair<Color, Color> {
-    if (against == null) return accent to glyphOn(accent)
-    val la = accent.luminance()
-    val ratio = (maxOf(la, against) + 0.05f) / (minOf(la, against) + 0.05f)
-    if (ratio >= 1.8f) return accent to glyphOn(accent)
-    return if (against > 0.4f) Color(0xFF16161A) to Color.White else Color.White to Color(0xFF16161A)
-}
-
-// ------------------------------------------------------------------ drawing
-
-/**
- * A cover, never decoded during composition: a cache peek covers the first
- * frame, the load happens off the main thread, and the same Bitmap instance
- * comes back for the same path and size, so the row doesn't look changed to
- * Compose and decode again.
- */
-@Composable
-fun Artwork(
-    path: String?,
-    sizeDp: Dp,
-    modifier: Modifier = Modifier,
-    corner: Dp = 10.dp,
-    /** Square that fills its parent's width. [sizeDp] is then only the decode hint. */
-    fill: Boolean = false,
-    onBitmap: (Bitmap?) -> Unit = {}
-) {
-    val store = LocalCoverStore.current
-    val context = LocalContext.current
-    val px = with(LocalDensity.current) { sizeDp.roundToPx() }
-    var bitmap by remember(path, px) { mutableStateOf(peekCover(store, path, px)) }
-
-    LaunchedEffect(path, px) {
-        if (bitmap == null && !path.isNullOrBlank()) {
-            bitmap = loadCover(context, store, path, px)
-        }
-        onBitmap(bitmap)
-    }
-
-    Box(
-        modifier
-            .then(if (fill) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(sizeDp))
-            .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center
-    ) {
-        val bmp = bitmap
-        if (bmp != null) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            CoverPlaceholder(Modifier.fillMaxSize().padding(sizeDp * 0.18f))
-        }
-    }
-}
-
-/** The app's mark, quiet, where a book has no cover. */
-@Composable
-fun CoverPlaceholder(modifier: Modifier = Modifier) {
-    Image(
-        painter = painterResource(R.mipmap.ic_launcher_foreground),
-        contentDescription = null,
-        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
-        modifier = modifier
-    )
-}
-
-private const val BACKDROP_PX = 200
-
-/**
  * The cover as a page's backdrop: cropped to the header band, blurred hard,
  * and dissolved toward [ArtworkColors.wash], which the page ground starts
  * from, so there's no line where the picture stops.
@@ -797,19 +680,24 @@ private const val BACKDROP_PX = 200
  */
 @Composable
 fun ArtworkBackdrop(
-    path: String?,
+    url: String?,
     modifier: Modifier = Modifier,
     /** Dissolve toward the bottom (a page header). Off for a card that's the blur all over. */
-    fade: Boolean = true
+    fade: Boolean = true,
+    /**
+     * Dissolve toward the end instead (1.4): the left side of a page laid out
+     * in two panes, where the blur has to give way to the page's ground
+     * across the screen rather than down it.
+     */
+    fadeEnd: Boolean = false
 ) {
-    val store = LocalCoverStore.current
-    val context = LocalContext.current
-    var soft by remember(path) { mutableStateOf<ImageBitmap?>(null) }
+    val store = LocalImageStore.current
+    var soft by remember(url) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(path) {
-        if (path.isNullOrBlank()) return@LaunchedEffect
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) return@LaunchedEffect
         soft = withContext(Dispatchers.Default) {
-            val source = peekCover(store, path, BACKDROP_PX) ?: loadCover(context, store, path, BACKDROP_PX) ?: return@withContext null
+            val source = store.peek(url, BACKDROP_PX) ?: store.load(url, BACKDROP_PX) ?: return@withContext null
             softened(source, width = 40).asImageBitmap()
         }
     }
@@ -817,9 +705,19 @@ fun ArtworkBackdrop(
     Box(
         modifier
             .clipToBounds()
-            .graphicsLayer { if (fade) compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer { if (fade || fadeEnd) compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
+                if (fadeEnd) drawRect(
+                    brush = Brush.horizontalGradient(
+                        0.00f to Color.Black,
+                        0.55f to Color.Black,
+                        0.78f to Color.Black.copy(alpha = 0.62f),
+                        0.92f to Color.Black.copy(alpha = 0.18f),
+                        1.00f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
                 if (fade) drawRect(
                     brush = Brush.verticalGradient(
                         0.00f to Color.Black,
@@ -846,11 +744,16 @@ fun ArtworkBackdrop(
     }
 }
 
+private const val BACKDROP_PX = 200
+
 /**
- * The page ground under a book: the cover's edge color settling into the
- * pinned background. Two colors that already agree with the artwork need no
- * clamping and cost nothing per frame. This replaced the drifting four-blob
- * mesh, whose fields averaged toward mud.
+ * The page ground shared by the player and the show page: the artwork's edge
+ * color settling into the theme-pinned background.
+ *
+ * This replaces the four-blob mesh. Four fields at any real alpha average
+ * toward one muddy tone, and every fix was another clamp on the blobs; two
+ * colors that already agree with the artwork need no clamping, cost nothing
+ * per frame, and remove the seam the mesh existed to hide.
  */
 fun artworkGround(colors: ArtworkColors): Brush = Brush.verticalGradient(
     0.00f to colors.wash,
@@ -858,3 +761,64 @@ fun artworkGround(colors: ArtworkColors): Brush = Brush.verticalGradient(
     0.72f to colors.background,
     1.00f to colors.background
 )
+
+/** From how many pixels across a cover counts as big ([Artwork]). */
+private const val BIG = 600
+
+/**
+ * Never decodes during composition — a synchronous cache peek covers the first
+ * frame, then the load happens off the main thread. The same Bitmap instance
+ * comes back for the same key, so the row doesn't look changed to Compose.
+ */
+@Composable
+fun Artwork(
+    /** Where it is: a file's path or an address. */
+    url: String?,
+    sizeDp: Dp,
+    modifier: Modifier = Modifier,
+    corner: Dp = 10.dp,
+    /** Square that fills its parent's width. [sizeDp] is then only the decode hint. */
+    fill: Boolean = false,
+    onBitmap: (Bitmap?) -> Unit = {}
+) {
+    val store = LocalImageStore.current
+    val px = with(LocalDensity.current) { sizeDp.roundToPx() }
+    val url = url.orEmpty()
+
+    // A big one starts as whatever size of it is there already, so a page that
+    // opens out of a cover is never without it.
+    val there = remember(url, px) { store.peek(url, px) }
+    var bitmap by remember(url, px) { mutableStateOf(there ?: if (px >= BIG) store.peekLargest(url) else null) }
+
+    LaunchedEffect(url, px) {
+        if (there == null && url.isNotBlank()) store.load(url, px)?.let { bitmap = it }
+        onBitmap(bitmap)
+    }
+
+    Box(
+        modifier
+            .then(if (fill) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(sizeDp))
+            .clip(RoundedCornerShape(corner))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_mark),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(sizeDp * 0.28f)
+            )
+        }
+    }
+}

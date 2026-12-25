@@ -137,7 +137,7 @@ object Audnexus {
 
     // ---- plumbing -------------------------------------------------------------
 
-    private const val UA = "GlassBook/1.3 (Android)"
+    private const val UA = "GlassBook/1.4 (Android)"
 
     private fun getJson(url: String): JSONObject? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -163,6 +163,13 @@ object Audnexus {
 
     private fun String.encode(): String = URLEncoder.encode(this, "UTF-8")
     private fun String.nullIfBlank(): String? = trim().takeIf { it.isNotEmpty() }
+    // Paragraphs kept as line breaks (1.4), for the description's own paragraphs.
     private fun String.stripHtml(): String =
-        replace(Regex("<[^>]*>"), "").replace("&amp;", "&").replace("&#39;", "'").trim()
+        replace(Regex("<br\\s*/?>|</p>|</li>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "• ")
+            .replace(Regex("<[^>]*>"), "")
+            .replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"")
+            .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
 }

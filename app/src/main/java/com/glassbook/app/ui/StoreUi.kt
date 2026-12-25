@@ -1,10 +1,17 @@
 package com.glassbook.app.ui
 
-import com.glassbook.app.ui.seaglass.seaCoverPool
-import androidx.compose.foundation.ExperimentalFoundationApi
+import com.glassbook.app.data.CatalogGenre
+import com.glassbook.app.ui.liquid.liquidGlass
+import com.glassbook.app.ui.liquid.liquidBackdrop
+import com.glassbook.app.ui.liquid.LiquidMaterial
+import com.glassbook.app.ui.liquid.LiquidBackdrop
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.drawWithCache
+import com.glassbook.app.ui.seaglass.rowCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +32,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -53,6 +59,7 @@ import com.glassbook.app.data.Book
 import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.data.normalizedTitle
 import com.glassbook.app.player.SamplePlayer
+import com.glassbook.app.ui.seaglass.seaCoverPool
 import java.util.Locale
 
 /** The star yellow, a touch toward the app's orange. */
@@ -87,6 +94,26 @@ class LibraryIndex(books: List<Book>) {
 /** A store book's flight key on the current tab, for the tile in [slot]. */
 @Composable
 fun storeSlotKey(book: CatalogBook, slot: String): String = slotKey("store:${book.key}", slot)
+
+/** The genres the best sellers come in (Catalog.top), by the chart's own numbers. */
+internal fun topGenres(): List<CatalogGenre> = listOf(
+    CatalogGenre("50000040", tr("Fiction")),
+    CatalogGenre("50000051", tr("Mysteries & Thrillers")),
+    CatalogGenre("50000055", tr("Sci-Fi & Fantasy")),
+    CatalogGenre("50000069", tr("Romance")),
+    CatalogGenre("50000052", tr("Nonfiction")),
+    CatalogGenre("50000042", tr("Biographies & Memoirs")),
+    CatalogGenre("50000056", tr("Self-Development")),
+    CatalogGenre("50000043", tr("Business & Money")),
+    CatalogGenre("50000049", tr("History")),
+    CatalogGenre("50000054", tr("Science & Nature")),
+    CatalogGenre("50000044", tr("Kids & Young Adults")),
+    CatalogGenre("50000045", tr("Classics")),
+    CatalogGenre("50000046", tr("Comedy")),
+    CatalogGenre("50000053", tr("Religion & Spirituality")),
+    CatalogGenre("50000057", tr("Sports & Outdoors")),
+    CatalogGenre("50000059", tr("Travel & Adventure"))
+)
 
 /** 11h 32m, 47m. */
 fun runtimeLabel(minutes: Int): String = when {
@@ -137,7 +164,6 @@ fun StoreMeta(book: CatalogBook, color: Color = MaterialTheme.colorScheme.onSurf
  * book on your Want to Listen list wears a small ribbon in the corner; a long
  * press adds or removes it.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StoreTile(
     book: CatalogBook,
@@ -150,25 +176,32 @@ fun StoreTile(
     val flight = storeSlotKey(book, slot)
     // Sea Glass: the cover in a pool of its own color, so nothing clips it.
     val sea = com.glassbook.app.ui.seaglass.LocalSea.current != null
+    // Held, the cover lifts and the book's tray grows out of it (1.4), as in
+    // the library.
+    val cover = rememberMenuAnchor()
+    // Material Glass: the button on the cover is glass, and this is what's seen in it.
+    val behind = rememberCoverGlass()
     Column(
         modifier
             .fillMaxWidth()
             .then(if (sea) Modifier else Modifier.clip(RoundedCornerShape(16.dp)))
-            .combinedClickable(
+            .holdForMenu(
+                cover,
                 onClick = {
                     CoverFlight.key = flight
                     onOpen()
                 },
-                onLongClick = onLongClick
+                onHold = onLongClick
             )
     ) {
-        Box {
+        Box(Modifier.menuAnchor(cover, 14.dp)) {
             Artwork(
-                path = book.coverUrl,
+                url = book.coverUrl,
                 sizeDp = 200.dp,
                 corner = 14.dp,
                 fill = true,
                 modifier = Modifier
+                    .liquidBackdrop(behind)
                     .seaCoverPool(book.coverUrl.orEmpty(), 14.dp, strength = 0.9f)
                     .flightSource(flight, RoundedCornerShape(14.dp))
             )
@@ -178,9 +211,7 @@ fun StoreTile(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .size(28.dp)
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .buttonGlass(MaterialTheme.colorScheme.primary, CircleShape, ButtonGlass.Filled),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Filled.Bookmark, contentDescription = tr("On Want to Listen"), tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
@@ -192,7 +223,7 @@ fun StoreTile(
                     diameter = 38.dp,
                     fill = Color.Black.copy(alpha = 0.55f),
                     glyph = Color.White,
-                    shadow = true,
+                    over = behind,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
@@ -220,24 +251,55 @@ fun StoreTile(
     }
 }
 
+/** A cover as what glass on it looks through at; null outside Material Glass, where nothing on one is. */
+@Composable
+internal fun rememberCoverGlass(): LiquidBackdrop? {
+    val look = com.glassbook.app.ui.liquid.LocalLiquid.current ?: return null
+    val cover = remember { LiquidBackdrop() }
+    cover.ground = MaterialTheme.colorScheme.surfaceContainerHigh
+    androidx.compose.runtime.SideEffect { cover.tones = look.tones }
+    return cover
+}
+
 /** A store book as a search result: cover, title, author and narrator, rating, and a sample button. */
 @Composable
-fun StoreRow(book: CatalogBook, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun StoreRow(
+    book: CatalogBook,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    first: Boolean = true,
+    last: Boolean = true,
+    /** Its place among the best sellers, where it's one of those. */
+    rank: Int = 0,
+    /** It's in your library already. */
+    owned: Boolean = false
+) {
     val flight = storeSlotKey(book, "row")
+    val (colors, _) = rememberArtworkColors(book.coverUrl)
+    // One of a group, a hair apart, in its cover's color, as every list is.
+    val card = groupedRow(rowColor(colors), playing = false, first = first, last = last) ?: Modifier.rowCard(colors.meshAccent, 20.dp)
+    val ink = rowInk(colors)
+    val quiet = rowQuiet(colors)
     Row(
         modifier
+            .padding(horizontal = 12.dp, vertical = rowGap())
             .fillMaxWidth()
+            .then(card)
             .clickable {
                 CoverFlight.key = flight
                 onOpen()
             }
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(start = if (rank > 0) 9.dp else 11.dp, end = 11.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (rank > 0) {
+            ChartPlace(rank, colors, quiet)
+            Spacer(Modifier.width(8.dp))
+        }
         val corner = if (com.glassbook.app.ui.seaglass.LocalSea.current != null) 14.dp else 10.dp
         Artwork(
-            path = book.coverUrl,
-            sizeDp = 64.dp,
+            url = book.coverUrl,
+            sizeDp = if (rank > 0) 58.dp else 64.dp,
             corner = corner,
             modifier = Modifier.flightSource(flight, RoundedCornerShape(corner))
         )
@@ -246,32 +308,65 @@ fun StoreRow(book: CatalogBook, onOpen: () -> Unit, modifier: Modifier = Modifie
             Text(
                 text = book.title,
                 style = com.glassbook.app.ui.seaglass.rowTitleStyle(),
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
+                color = ink,
+                maxLines = if (rank > 0) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = listOfNotNull(
                     book.author.takeIf { it.isNotEmpty() },
-                    book.narrators.firstOrNull()?.let { tr("read by {0}", it) }
+                    // Its place takes the room for this.
+                    book.narrators.firstOrNull()?.takeIf { rank == 0 }?.let { tr("read by {0}", it) }
                 ).joinToString(", "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = quiet,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(3.dp))
-            StoreMeta(book)
+            StoreMeta(book, color = quiet)
         }
-        book.sampleUrl?.let { url ->
+        if (owned) {
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Check, contentDescription = tr("In your library"), tint = rowAccent(colors), modifier = Modifier.size(22.dp))
+            }
+        } else book.sampleUrl?.let { url ->
             Spacer(Modifier.width(12.dp))
             SampleButton(
                 url = url,
                 diameter = 42.dp,
-                fill = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                glyph = MaterialTheme.colorScheme.primary
+                fill = rowAccent(colors).copy(alpha = 0.16f),
+                glyph = rowAccent(colors),
+                kind = ButtonGlass.Quiet
             )
         }
+    }
+}
+
+/** A place in the chart, the first three on the seven-sided cookie. Sea Glass sets it in the serif, as a magazine does. */
+@Composable
+private fun ChartPlace(rank: Int, colors: ArtworkColors, quiet: Color) {
+    if (com.glassbook.app.ui.seaglass.LocalSea.current != null) {
+        Text(rank.toString(), style = MaterialTheme.typography.titleLarge, color = quiet, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.width(28.dp))
+        return
+    }
+    val medal = rank <= 3
+    val fill = rowAccent(colors)
+    val on = if (com.glassbook.app.ui.liquid.LocalLiquid.current == null) colors.onAccent else MaterialTheme.colorScheme.onPrimary
+    Box(
+        Modifier
+            .size(28.dp)
+            .then(
+                if (!medal) Modifier else Modifier.drawWithCache {
+                    val path = Path()
+                    cookie7Path(path, size.width / 2f, size.height / 2f, size.minDimension / 2f)
+                    onDrawBehind { drawPath(path, fill) }
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(rank.toString(), style = MaterialTheme.typography.titleSmall, color = if (medal) on else quiet, maxLines = 1, softWrap = false)
     }
 }
 
@@ -290,7 +385,10 @@ fun SampleButton(
     fill: Color,
     glyph: Color,
     modifier: Modifier = Modifier,
-    shadow: Boolean = false
+    /** In Material Glass, which of its buttons it is there. Null, it's [fill] there too. */
+    kind: ButtonGlass? = null,
+    /** Or the cover it's on, and it's real glass over that ([rememberCoverGlass]). */
+    over: LiquidBackdrop? = null
 ) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
@@ -298,13 +396,29 @@ fun SampleButton(
     val mine by remember(url) { derivedStateOf { sample.value.url == url } }
     val playing by remember(url) { derivedStateOf { sample.value.url == url && sample.value.playing } }
     val loading by remember(url) { derivedStateOf { sample.value.url == url && sample.value.loading && !sample.value.playing } }
+    val look = com.glassbook.app.ui.liquid.LocalLiquid.current
+    @Suppress("NAME_SHADOWING")
+    val glyph = when {
+        look == null -> glyph
+        over != null -> look.tones.onContainer
+        kind != null -> buttonInk(glyph, kind)
+        else -> glyph
+    }
 
+    // No shadow on a cover: the fill is see-through, and Android's shadow of a
+    // circle, seen through it, is an octagon.
     Box(
         modifier
             .size(diameter)
-            .then(if (shadow) Modifier.shadow(6.dp, CircleShape) else Modifier)
-            .clip(CircleShape)
-            .background(fill)
+            .then(
+                when {
+                    look != null && over != null -> Modifier
+                        .liquidGlass(over, LiquidMaterial.regular(look.tones).copy(shadow = false), dark = look.dark, kept = true)
+                        .clip(CircleShape)
+                    look != null && kind != null -> Modifier.buttonGlass(fill, CircleShape, kind)
+                    else -> Modifier.clip(CircleShape).background(fill)
+                }
+            )
             .clickable {
                 haptics.play(if (playing) Haptic.Pause else Haptic.Resume)
                 SamplePlayer.toggle(context, url)

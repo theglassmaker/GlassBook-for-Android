@@ -1,5 +1,7 @@
 package com.glassbook.app.ui
 
+import com.glassbook.app.ui.liquid.liquidBackdrop
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -20,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material3.Icon
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.glassbook.app.data.CatalogBook
-import dev.chrisbanes.haze.HazeState
 import com.glassbook.app.ui.seaglass.chromePill
 
 /**
@@ -50,13 +50,15 @@ fun WantToListenScreen(
     bottomInset: Dp,
     onOpenStore: (CatalogBook) -> Unit,
     onBookMenu: (CatalogBook) -> Unit,
-    onBack: () -> Unit,
-    hazeState: HazeState
+    onBack: () -> Unit
 ) {
     val listState = rememberLazyListState()
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
+    val pageHaze = rememberPageHaze()
+    val pageGlass = com.glassbook.app.ui.liquid.rememberPageBackdrop(MaterialTheme.colorScheme.background)
+    val collapse = rememberTitleCollapse(listState)
     val shown = remember(books, library) { books.filterNot { library.owns(it) } }
 
     Box(Modifier.fillMaxSize()) {
@@ -67,14 +69,17 @@ fun WantToListenScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    .followTheme()
                     .fillMaxSize()
+                    .hazeSource(pageHaze)
+                    .liquidBackdrop(pageGlass)
                     .widthIn(max = ContentMaxWidth)
                     .align(Alignment.TopCenter),
                 contentPadding = PaddingValues(bottom = bottomInset + 24.dp)
             ) {
                 item(key = "header") {
                     Column(Modifier.padding(horizontal = 20.dp)) {
-                        Spacer(Modifier.statusBarsPadding().height(64.dp))
+                        Spacer(Modifier.statusRoomPadding().height(PageTitleTop + 8.dp))
                         Text(
                             text = tr("Want to Listen"),
                             style = MaterialTheme.typography.displaySmall,
@@ -128,29 +133,12 @@ fun WantToListenScreen(
         }
 
         TopGlassFade(
-            hazeState = hazeState,
+            hazeState = pageHaze,
             pageColor = MaterialTheme.colorScheme.background,
             modifier = Modifier.align(Alignment.TopCenter),
             active = scrolled
         )
 
-        // The page's back button: a pill like the bars' (clear glass in Sea Glass, frosted in Glass).
-        Box(
-            Modifier
-                .statusBarsPadding()
-                .padding(start = 14.dp, top = 6.dp)
-                .size(44.dp)
-                .chromePill(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f), seed = 14)
-                .clip(CircleShape)
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = tr("Back"),
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+        BackBar(tr("Want to Listen"), collapse, pageGlass, onBack)
     }
 }

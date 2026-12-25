@@ -96,7 +96,7 @@ class DriveStore(private val app: GlassBookApp) {
     // ------------------------------------------------------------- folders
 
     /** The GlassBook folder in My Drive, made the first time. */
-    private suspend fun rootFolder(token: String): String {
+    internal suspend fun rootFolder(token: String): String {
         prefs.getString(KEY_ROOT, null)?.let { id ->
             // Still there, and not in the bin?
             val alive = runCatching {
@@ -110,6 +110,19 @@ class DriveStore(private val app: GlassBookApp) {
             .optJSONArray("files")?.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
         val id = found ?: createFolder(token, "GlassBook", "root")
         prefs.edit().putString(KEY_ROOT, id).apply()
+        return id
+    }
+
+    /**
+     * A folder in the GlassBook folder that isn't a book's ("Covers",
+     * "Transcripts"), made the first time it's needed.
+     */
+    internal suspend fun folder(token: String, name: String): String {
+        val root = rootFolder(token)
+        prefs.getString(KEY_FOLDER + name, null)?.takeIf { it.substringBefore('/') == root }?.let { return it.substringAfter('/') }
+        val found = app.account.list(token, "drive", "name = '$name' and mimeType = '$FOLDER' and trashed = false and '$root' in parents", 1).firstOrNull()?.id
+        val id = found ?: createFolder(token, name, root)
+        prefs.edit().putString(KEY_FOLDER + name, "$root/$id").apply()
         return id
     }
 
@@ -292,13 +305,17 @@ class DriveStore(private val app: GlassBookApp) {
         }
     }
 
-    /** The cover as "cover.jpg" beside the audio; the old one goes. Returns its id, or blank. */
-    private suspend fun uploadCover(token: String, book: Book, folder: String): String {
-        val bytes = app.covers.bytes(book.coverPath) ?: return ""
+    /**
+     * The cover as "cover.jpg" beside the audio, or [small] with the other
+     * covers under the book's own name; the old one goes. Returns its id, or
+     * blank.
+     */
+    private suspend fun uploadCover(token: String, book: Book, folder: String, small: Boolean = false): String {
+        val bytes = (if (small) withContext(Dispatchers.IO) { app.covers.smaller(book.coverPath, SMALL_COVER) } else app.covers.bytes(book.coverPath)) ?: return ""
         val id = runCatching {
             app.account.multipart(
                 token,
-                JSONObject().put("name", "cover.jpg").put("parents", JSONArray().put(folder)),
+                JSONObject().put("name", if (small) folderName(book) + ".jpg" else "cover.jpg").put("parents", JSONArray().put(folder)),
                 bytes,
                 "image/jpeg"
             )
@@ -315,9 +332,17 @@ class DriveStore(private val app: GlassBookApp) {
     /**
      * During a sync: a cover changed here (a match, a photo) goes up to
      * Drive, and a book from Drive whose cover changed elsewhere gets the
-     * new one.
+     * new one. A book that isn't in Drive sends a small cover too (1.5), so
+     * a TV can show what's waiting on the phone; [COVERS_AT_ONCE] of them a
+     * sync, so a big library's first one isn't held up by them.
      */
     suspend fun refreshCovers(token: String) {
+        app.library.books.value.filter { !it.inDrive && !it.fromDrive && it.coverPath != null && prefs.getString(coverKey(it.id), null) != it.coverPath }
+            .take(COVERS_AT_ONCE)
+            .forEach { book ->
+                val id = runCatching { uploadCover(token, book, folder(token, "Covers"), small = true) }.getOrNull().orEmpty()
+                if (id.isNotBlank() && id != book.driveCover) app.library.get(book.id)?.let { app.library.update(it.copy(driveCover = id)) }
+            }
         app.library.books.value.filter { it.inDrive }.forEach { book ->
             if (!book.fromDrive) {
                 val sent = prefs.getString(coverKey(book.id), null)
@@ -342,11 +367,39 @@ class DriveStore(private val app: GlassBookApp) {
         app.library.get(book.id)?.let { app.library.update(it.copy(coverPath = path)) }
     }
 
+    /**
+     * The small cover of a book that's only on the phone ([SavedBook.driveCover]),
+     * for a TV to show it by. Fetched once and kept; null offline, or if it
+     * has none.
+     */
+    suspend fun waitingCover(id: String): String? = withContext(Dispatchers.IO) {
+        if (id.isBlank()) return@withContext null
+        val file = java.io.File(java.io.File(app.filesDir, "waiting-covers").apply { mkdirs() }, "$id.jpg")
+        if (file.length() > 0) return@withContext file.path
+        val bytes = runCatching { app.account.withToken { token -> app.account.fetch("${GoogleAccount.API}/files/$id?alt=media", token) } }.getOrNull()
+            ?: return@withContext null
+        val part = java.io.File(file.path + ".part")
+        runCatching { part.writeBytes(bytes); part.renameTo(file) }
+        file.path.takeIf { file.length() > 0 }
+    }
+
+    /** Lets go of the covers of books that aren't waiting any more. */
+    fun tidyWaitingCovers(waiting: List<SavedBook>) {
+        val wanted = waiting.mapTo(HashSet()) { it.driveCover + ".jpg" }
+        java.io.File(app.filesDir, "waiting-covers").listFiles()?.forEach { if (it.name !in wanted) it.delete() }
+    }
+
     // --------------------------------------------------------------- delete
 
     /** Removes the book's folder from Drive (to the bin, where Drive keeps it 30 days). */
     suspend fun delete(book: Book): Boolean {
-        if (!book.inDrive) return true
+        if (!book.inDrive) {
+            // Only its small cover is there.
+            if (book.driveCover.isNotBlank()) runCatching {
+                app.account.withToken { token -> app.account.call("DELETE", "${GoogleAccount.API}/files/${book.driveCover}", token) }
+            }
+            return true
+        }
         return runCatching {
             app.account.withToken { token ->
                 app.account.call(
@@ -393,6 +446,10 @@ class DriveStore(private val app: GlassBookApp) {
         const val UPLOAD_WORK = "drive-upload"
         const val FOLDER = "application/vnd.google-apps.folder"
         const val KEY_ROOT = "root"
+        const val KEY_FOLDER = "in:"
+        /** A cover sent for a book that isn't in Drive, in pixels a side: enough for a TV's shelf. */
+        const val SMALL_COVER = 640
+        const val COVERS_AT_ONCE = 40
         /** A multiple of 256KB, as Drive asks. */
         const val CHUNK = 8 * 1024 * 1024
     }

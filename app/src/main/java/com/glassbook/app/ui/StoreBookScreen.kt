@@ -1,5 +1,7 @@
 package com.glassbook.app.ui
 
+import androidx.compose.ui.graphics.Brush
+import dev.chrisbanes.haze.hazeSource
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,12 +31,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import com.glassbook.app.ui.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,8 +50,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,14 +67,11 @@ import com.glassbook.app.data.Book
 import com.glassbook.app.data.Catalog
 import com.glassbook.app.data.CatalogBook
 import com.glassbook.app.player.SamplePlayer
-import dev.chrisbanes.haze.HazeState
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import java.util.Locale
 import com.glassbook.app.ui.liquid.liquidBackdrop
 import com.glassbook.app.ui.seaglass.coverPool
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.geometry.Offset
+import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /**
  * A book from the store: its page, laid out like one of yours.
@@ -78,7 +80,7 @@ import androidx.compose.ui.geometry.Offset
  * length and year, then three buttons: Goodreads (its reviews, in the
  * browser), the sample in the wide middle, and Audible. A book you already
  * have swaps the sample for In library, which opens your copy. Below: the
- * series and genre, the publisher's summary, then tr("Listeners also enjoyed")
+ * series and genre, the publisher's summary, then "Listeners also enjoyed"
  * and the author's other books, each opening another of these pages.
  *
  * A pick from Open Library has no Audible id yet; the page looks it up by
@@ -102,7 +104,7 @@ fun StoreBookScreen(
     onOpenStore: (CatalogBook) -> Unit,
     onOpenLibraryBook: (Book) -> Unit,
     onBack: () -> Unit,
-    hazeState: HazeState
+    fullCover: Boolean = true
 ) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
@@ -132,19 +134,21 @@ fun StoreBookScreen(
     }
 
     val owned = remember(book, library) { library.find(book) }
-    val cover = rememberArtworkColors(book.coverUrl)
+    val cover = rememberFadingColors(book.coverUrl)
     // Sea Glass swaps the page's colors for paper and the cover's glass (see SeaPage).
     val page = rememberSeaPage(cover)
     val colors = page.colors
     val tokens = com.glassbook.app.ui.seaglass.LocalSea.current
-    // Glass: the back button is real glass over the page.
+    val tones = com.glassbook.app.ui.liquid.LocalLiquid.current?.tones
+    val pageHaze = rememberPageHaze()
+    // Material Glass: the back button is real glass over the page.
     val pageGlass = com.glassbook.app.ui.liquid.rememberPageBackdrop(colors.wash)
     val glassDark = colors.wash.luminance() < 0.5f
     // Each header line's ink from what's under it (see rememberHeaderInk);
     // on Sea Glass's paper, the page's own ink.
-    val titleInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.45f).let { if (tokens != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
-    val authorInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.30f).let { if (tokens != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
-    val metaInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.15f).let { if (tokens != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
+    val titleInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.45f).let { if (tokens != null || tones != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
+    val authorInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.30f).let { if (tokens != null || tones != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
+    val metaInk = rememberHeaderInk(book.coverUrl, colors.wash, share = 0.15f).let { if (tokens != null || tones != null) it.copy(content = colors.content, contentVariant = colors.contentVariant, accent = colors.accent) else it }
     val listState = rememberLazyListState()
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
@@ -167,31 +171,85 @@ fun StoreBookScreen(
         LocalContentColor provides colors.content,
         com.glassbook.app.ui.seaglass.LocalSeaTint provides page.glass
     ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                .background(colors.background)
-                .background(artworkGround(colors))
-                .seaPageWash(page) { Offset(size.width / 2f, 240.dp.toPx()) }
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // The page's ground, for the blur at its top to look at with the
+            // rest: beside that blur, not round it.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .hazeSource(pageHaze, zIndex = -1f)
+                    .background(colors.background)
+                    .then(if (tones == null) Modifier.background(artworkGround(colors)) else Modifier)
+                    .seaPageWash(page) { Offset(size.width / 2f, 240.dp.toPx()) }
+            )
             // Read at the top of the scope; nested layouts can't see these.
-            val pageWidth = maxWidth
-            val columns = tileColumns(pageWidth)
+            // The page is the full width, under the rail (1.4); its content
+            // is what's left beside the rail and any cutout.
+            val insets = LocalPageInsets.current
+            val pageWidth = maxWidth - insets.start - insets.end
+            val columns = tileColumns(pageWidth.coerceAtMost(ContentMaxWidth))
             // On a phone on its side, small enough to leave room for the title.
             val coverSize = minOf(248.dp, pageWidth - 120.dp, maxHeight * 0.48f)
+
+            /*
+             * The cover's blur behind the header, the page's full width and
+             * scrolled with it (1.4). It was the header item's own, so where
+             * the list stops at 720dp wide (a phone on its side) the blur
+             * stopped in a line on both sides.
+             */
+            // Only where the list is narrower than the page: elsewhere the
+            // header keeps its own, which Glass's back button refracts.
+            val wideBackdrop = insets.start > 0.dp || maxWidth > ContentMaxWidth
+            // Material Glass, upright: the cover edge to edge, as on your own books' pages.
+            val large = tones != null && fullCover && !wideBackdrop && maxHeight > maxWidth
+            var headerHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            if (tokens == null && wideBackdrop && headerHeight > 0) {
+                ArtworkBackdrop(
+                    url = book.coverUrl,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(with(LocalDensity.current) { headerHeight.toDp() })
+                        .graphicsLayer {
+                            translationY = if (listState.firstVisibleItemIndex == 0) {
+                                -listState.firstVisibleItemScrollOffset.toFloat()
+                            } else {
+                                -headerHeight.toFloat()
+                            }
+                        }
+                )
+            }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    .followTheme()
                     .fillMaxSize()
+                    .padding(start = insets.start, end = insets.end)
+                    .hazeSource(pageHaze)
                     .liquidBackdrop(pageGlass)
                     .widthIn(max = ContentMaxWidth)
                     .align(Alignment.TopCenter),
                 contentPadding = PaddingValues(bottom = bottomInset + 24.dp)
             ) {
                 item(key = "header") {
-                    Box(Modifier.fillMaxWidth()) {
-                        if (tokens == null) ArtworkBackdrop(path = book.coverUrl, modifier = Modifier.matchParentSize())
+                    if (large && tones != null) {
+                        Column(Modifier.background(Brush.verticalGradient(0f to tones.wash, 0.70f to tones.wash, 1f to tones.surface))) {
+                            GlassCoverHeader(
+                                cover = book.coverUrl,
+                                author = book.authors.joinToString(", "),
+                                title = book.title,
+                                meta = listOfNotNull(book.subtitle, storeMetaLine(book).takeIf { it.isNotBlank() }).joinToString("\n"),
+                                tones = tones,
+                                ground = colors.wash,
+                                scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 0f }
+                            )
+                        }
+                    } else Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { headerHeight = it.height }
+                    ) {
+                        if (tokens == null && !wideBackdrop) ArtworkBackdrop(url = book.coverUrl, modifier = Modifier.matchParentSize())
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -199,9 +257,9 @@ fun StoreBookScreen(
                                 .padding(bottom = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Spacer(Modifier.statusBarsPadding().height(60.dp))
+                            Spacer(Modifier.statusRoomPadding().height(60.dp))
                             Artwork(
-                                path = book.coverUrl,
+                                url = book.coverUrl,
                                 sizeDp = coverSize,
                                 corner = 22.dp,
                                 modifier = Modifier
@@ -321,12 +379,11 @@ fun StoreBookScreen(
                                 .clickable { expanded = !expanded }
                                 .padding(10.dp)
                         ) {
-                            Text(
+                            BookNotes(
                                 text = summary,
-                                style = MaterialTheme.typography.bodyMedium,
+                                accent = colors.accent,
                                 color = colors.content.copy(alpha = 0.86f),
-                                maxLines = if (expanded) Int.MAX_VALUE else 5,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = if (expanded) Int.MAX_VALUE else 5
                             )
                             Text(
                                 text = if (expanded) tr("Less") else tr("More"),
@@ -378,21 +435,22 @@ fun StoreBookScreen(
             }
 
             TopGlassFade(
-                hazeState = hazeState,
+                hazeState = pageHaze,
                 pageColor = colors.wash,
                 active = scrolled,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            PageButton(
+            if (!large) PageButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 description = tr("Back"),
                 page = page,
                 pageGlass = pageGlass,
                 glassDark = glassDark,
                 modifier = Modifier
-                    .statusBarsPadding()
-                    .padding(start = 14.dp, top = 6.dp),
+                    .aboveFlyingArtwork(LocalNavScope.current)
+                    .statusRoomPadding()
+                    .padding(start = LocalPageInsets.current.start + 14.dp, top = 6.dp),
                 onClick = onBack
             )
         }
@@ -425,19 +483,20 @@ private fun StoreActions(
     val (playFill, playGlyph) = remember(colors) { colors.playButton(page = colors.wash) }
     val quiet = colors.content.copy(alpha = 0.12f)
 
+    val glass = com.glassbook.app.ui.liquid.LocalLiquid.current != null
     Column(
         Modifier
-            .padding(horizontal = 40.dp)
+            .padding(horizontal = if (glass) 20.dp else 40.dp)
             .padding(top = 4.dp, bottom = 18.dp)
     ) {
-        ButtonGroup(height = 58.dp) {
+        ButtonGroup(height = if (glass) 72.dp else 62.dp) {
             GroupButton(
                 position = GroupPosition.Start,
                 container = quiet,
                 content = colors.content,
                 icon = Icons.Filled.AutoStories,
                 description = "Goodreads",
-                iconSize = 22.dp,
+                iconSize = 24.dp,
                 onClick = onGoodreads
             )
             when {
@@ -448,7 +507,7 @@ private fun StoreActions(
                     icon = Icons.Filled.Check,
                     label = tr("In library"),
                     weight = 2.1f,
-                    iconSize = 22.dp
+                    iconSize = 24.dp
                 ) { onOpenOwned(owned) }
                 url != null -> GroupButton(
                     position = GroupPosition.Middle,
@@ -479,24 +538,16 @@ private fun StoreActions(
                 content = colors.content,
                 icon = Icons.Filled.Headphones,
                 description = "Audible",
-                iconSize = 22.dp,
+                iconSize = 24.dp,
                 enabled = !notOnAudible && book.storeUrl != null,
                 onClick = onAudible
             )
         }
         if (mine) {
             Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { sample.progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(3.dp)
-                    .clip(CircleShape),
-                color = colors.accent,
-                trackColor = colors.content.copy(alpha = 0.14f),
-                gapSize = 0.dp,
-                drawStopIndicator = {}
+            HowFar(
+                sample.progress, colors.accent, colors.content.copy(alpha = 0.14f),
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp), thick = 4.dp
             )
         }
         // Want to Listen, for a book you don't have yet: under the group,
@@ -506,8 +557,11 @@ private fun StoreActions(
             Row(
                 Modifier
                     .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(if (saved) colors.accent else colors.content.copy(alpha = 0.10f))
+                    .buttonGlass(
+                        if (saved) colors.accent else colors.content.copy(alpha = 0.10f),
+                        RoundedCornerShape(percent = 50),
+                        if (saved) ButtonGlass.Filled else ButtonGlass.Quiet
+                    )
                     .clickable(onClick = onToggleWant)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically

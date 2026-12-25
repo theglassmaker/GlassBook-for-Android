@@ -71,12 +71,19 @@ object DriveMedia {
 
     @Synchronized
     fun cache(): SimpleCache =
-        cache ?: SimpleCache(File(app.filesDir, "drive-books"), NoOpCacheEvictor(), database()).also { cache = it }
+        cache ?: SimpleCache(
+            File(app.filesDir, "drive-books"),
+            // A TV keeps what's been heard lately and lets the rest go; a phone keeps it all.
+            if (app.onTv) androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(TV_KEEPS) else NoOpCacheEvictor(),
+            database()
+        ).also { cache = it }
+
+    private const val TV_KEEPS = 1_200L * 1024 * 1024
 
     /** Drive with a token, anything else as it is. */
     private fun network(context: Context): DataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent("GlassBook/1.3 (Android)")
+            .setUserAgent("GlassBook/1.5 (Android)")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(20_000)
             .setReadTimeoutMs(30_000)
@@ -198,7 +205,7 @@ object DriveMedia {
      * downloads left waiting carry on. Off the main thread.
      */
     fun warm() {
-        if (app.library.books.value.any { it.fromDrive }) runCatching { manager() }
+        if (!app.onTv && app.library.books.value.any { it.fromDrive }) runCatching { manager() }
     }
 
     /** How much of [book] is on the phone, 0 to 1; null if it isn't a book from Drive. */

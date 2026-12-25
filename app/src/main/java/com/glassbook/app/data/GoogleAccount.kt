@@ -47,7 +47,9 @@ data class AccountState(
     /** Google stopped handing out access (revoked, or the password changed): sign in again. */
     val needsSignIn: Boolean = false,
     /** The last sync's failure, for Settings; cleared by the next success. */
-    val error: String? = null
+    val error: String? = null,
+    /** The last sync found no library in the account (a TV signed in before any phone on 1.5). */
+    val nothingThere: Boolean = false
 )
 
 /** The result of asking Google for access. */
@@ -63,16 +65,21 @@ sealed interface GoogleAuth {
  * follows your Google account to every phone you sign in on, and your books
  * can live in your own Drive.
  *
- * There's no GlassBook server. Two permissions, both of which Google classes
- * as non-sensitive:
- *  - `drive.appdata`: GlassBook's hidden app folder in the account's Drive,
- *    where the library document lives (places, bookmarks, collections, what
- *    Match online found, Want to Listen). Nothing else can read it, and it
- *    can't read anything else.
- *  - `drive.file`: only the files GlassBook itself made. That's the
- *    GlassBook folder in My Drive, with a folder per book (DriveStore), which
- *    you can see and manage in Drive like anything else. GlassBook can't see
- *    the rest of your Drive.
+ * There's no GlassBook server. It's one permission, `drive.file`, which
+ * Google classes as non-sensitive: only the files GlassBook itself made.
+ * They're all in the GlassBook folder in My Drive, which you can see and
+ * manage like anything else: a folder per book (DriveStore), the transcripts
+ * (BookTranscripts), the covers of books that aren't in Drive, and
+ * "GlassBook library.json", the library document (places, bookmarks,
+ * collections, what Match online found, Want to Listen, listening time).
+ * GlassBook can't see the rest of your Drive.
+ *
+ * Until 1.4 the library document was in Drive's hidden app folder
+ * (`drive.appdata`). Google's sign-in for TVs refuses that permission, but
+ * takes `drive.file`, and both clients are in one Cloud project, so the
+ * phones and the TV now share the file in the GlassBook folder (1.5). A phone
+ * that finds no file there brings the old one over once ([legacyLibrary]),
+ * silently, with the access it was already given.
  *
  * Access goes through Play services' AuthorizationClient: the account picker
  * and consent once, then short-lived tokens on request, silently. No password
@@ -85,6 +92,7 @@ sealed interface GoogleAuth {
  *    added again there afterwards);
  *  - a book in Drive that isn't on this phone arrives as a book from Drive;
  *    one that isn't in Drive waits, like a restored backup's, for its file;
+ *  - listening time (1.5): every device's, added up;
  *  - settings: taken from the account once, on a phone's first sign-in.
  * It runs on signing in, when the app comes to the front and goes to the
  * back, and from Sync now.
@@ -112,8 +120,16 @@ class GoogleAccount(private val app: GlassBookApp) {
 
     val signedIn: Boolean get() = _state.value.signedIn && !_state.value.needsSignIn
 
+    /** The TV's way in: a code typed on a phone (see TvSignIn). */
+    val tv = TvSignIn(app, prefs)
+
     private val request = AuthorizationRequest.builder()
-        .setRequestedScopes(SCOPES.map { Scope(it) })
+        .setRequestedScopes(listOf(Scope(SCOPE)))
+        .build()
+
+    /** The hidden app folder of 1.3 and 1.4, only to read the old library and transcripts from. */
+    private val legacyRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(LEGACY_SCOPE)))
         .build()
 
     init {
@@ -174,6 +190,8 @@ class GoogleAccount(private val app: GlassBookApp) {
 
     fun tokenBlocking(): String? {
         if (!_state.value.signedIn) return null
+        // Signed in on a TV: tokens come from the kept refresh token instead.
+        if (tv.signedIn) return runCatching { kotlinx.coroutines.runBlocking { tv.token() } }.getOrNull()
         cachedToken?.takeIf { System.currentTimeMillis() - cachedAt < TOKEN_REUSE_MS }?.let { return it }
         val result = runCatching {
             Tasks.await(Identity.getAuthorizationClient(app).authorize(request), 20, TimeUnit.SECONDS)
@@ -187,6 +205,10 @@ class GoogleAccount(private val app: GlassBookApp) {
 
     /** Drive said no to [token]: forget it, so the next request gets another. */
     fun dropToken(token: String) {
+        if (tv.signedIn) {
+            kotlinx.coroutines.runBlocking { tv.invalidate() }
+            return
+        }
         if (cachedToken == token) cachedToken = null
         runCatching {
             Identity.getAuthorizationClient(app).clearToken(ClearTokenRequest.builder().setToken(token).build())
@@ -194,6 +216,8 @@ class GoogleAccount(private val app: GlassBookApp) {
     }
 
     class Unauthorized : Exception()
+    /** Drive took the request for a wrong one (4xx), rather than not being reached. */
+    class Refused(code: Int) : Exception("Drive $code")
     class NeedsSignIn : Exception()
     /** Google said no, with a message fit for Settings. */
     class AuthFailed(message: String) : Exception(message)
@@ -204,6 +228,20 @@ class GoogleAccount(private val app: GlassBookApp) {
      * account is marked as needing to sign in again.
      */
     suspend fun <T> withToken(block: suspend (String) -> T): T {
+        if (tv.signedIn) {
+            repeat(2) { attempt ->
+                val token = tv.token() ?: run {
+                    setNeedsSignIn(true)
+                    throw NeedsSignIn()
+                }
+                try {
+                    return block(token)
+                } catch (e: Unauthorized) {
+                    tv.invalidate()
+                    if (attempt == 1) throw e
+                }
+            }
+        }
         repeat(2) { attempt ->
             when (val auth = authorize(app)) {
                 is GoogleAuth.Granted -> try {
@@ -265,14 +303,20 @@ class GoogleAccount(private val app: GlassBookApp) {
      */
     suspend fun signOut(context: Context) {
         val email = _state.value.email
-        if (email.isNotBlank()) {
-            runCatching {
-                Identity.getAuthorizationClient(context).revokeAccess(
-                    RevokeAccessRequest.builder()
-                        .setAccount(Account(email, "com.google"))
-                        .setScopes(SCOPES.map { Scope(it) })
-                        .build()
-                ).await()
+        if (tv.signedIn) {
+            tv.signOut()
+        } else if (email.isNotBlank()) {
+            // Each on its own: an account that never gave the old folder
+            // mustn't stop the main permission being taken back.
+            for (s in listOf(SCOPE, LEGACY_SCOPE)) {
+                runCatching {
+                    Identity.getAuthorizationClient(context).revokeAccess(
+                        RevokeAccessRequest.builder()
+                            .setAccount(Account(email, "com.google"))
+                            .setScopes(listOf(Scope(s)))
+                            .build()
+                    ).await()
+                }
             }
         }
         cachedToken = null
@@ -338,6 +382,23 @@ class GoogleAccount(private val app: GlassBookApp) {
         scope.launch { sync() }
     }
 
+    private var lastKeysAsk = 0L
+
+    /**
+     * Transcription keys (1.4). [changed]: one was set or removed here, and
+     * goes to the account now rather than at the next sync. Otherwise this
+     * phone is about to need one and has none: ask the account, at most every
+     * 20 seconds, so a key pasted on another phone turns up here.
+     */
+    fun syncForKeys(changed: Boolean) {
+        val s = _state.value
+        if (!s.signedIn || s.needsSignIn) return
+        val now = System.currentTimeMillis()
+        if (!changed && now - maxOf(lastKeysAsk, s.lastSyncAt) < 20_000L) return
+        lastKeysAsk = now
+        syncNow()
+    }
+
     /** When the app comes to the front or goes to the back: not more than once every two minutes. */
     fun syncSoon() {
         val s = _state.value
@@ -351,14 +412,18 @@ class GoogleAccount(private val app: GlassBookApp) {
         if (!_state.value.signedIn) return false
         return syncLock.withLock {
             _state.value = _state.value.copy(syncing = true)
+            var found = false
             val result = runCatching {
                 withToken { token ->
                     app.library.awaitLoaded()
                     val existing = listRemote(token)
                     val remote = existing.firstOrNull()?.let { download(token, it) }
+                        ?: if (!tv.signedIn) legacyLibrary() else null
+                    found = remote != null
                     val firstTime = !prefs.getBoolean(KEY_SYNCED_ONCE, false)
-                    if (remote != null) merge(token, JSONObject(remote), firstTime)
+                    if (remote != null) merge(token, JSONObject(remote), existing.firstOrNull()?.properties.orEmpty(), firstTime)
                     app.drive.refreshCovers(token)
+                    runCatching { app.transcripts.moveOld(token) }
                     // Nothing worth sending from a phone with no library and no
                     // account copy yet.
                     if (remote != null || app.library.books.value.isNotEmpty()) {
@@ -369,7 +434,7 @@ class GoogleAccount(private val app: GlassBookApp) {
             val now = System.currentTimeMillis()
             if (result.isSuccess) {
                 prefs.edit().putLong(KEY_LAST_SYNC, now).putBoolean(KEY_SYNCED_ONCE, true).apply()
-                _state.value = _state.value.copy(syncing = false, lastSyncAt = now, error = null, needsSignIn = false)
+                _state.value = _state.value.copy(syncing = false, lastSyncAt = now, error = null, needsSignIn = false, nothingThere = !found)
             } else {
                 val e = result.exceptionOrNull()
                 _state.value = _state.value.copy(
@@ -391,13 +456,48 @@ class GoogleAccount(private val app: GlassBookApp) {
         root.put("kind", "library")
         root.put("removed", removedJson(readRemoved()))
         root.put("deletedBookmarks", JSONArray(readIds().toList()))
+        // Listening time by day, each device's under its own name (1.5).
+        root.put("stats", app.stats.syncedJson())
+        // Transcription (1.4): the service chosen, so the account's other
+        // devices can transcribe. Not the keys, which aren't for a file that
+        // can be opened and shared (see [upload]), nor the transcripts
+        // themselves, which go to Drive as files of their own.
+        root.put(
+            "transcription",
+            JSONObject()
+                .put("service", app.settings.transcriptService.value?.name ?: JSONObject.NULL)
+                .put("at", app.settings.transcriptServiceAt)
+        )
         return root.toString()
     }
 
-    private suspend fun merge(token: String, remote: JSONObject, firstTime: Boolean) {
+    private suspend fun merge(token: String, remote: JSONObject, properties: Map<String, String>, firstTime: Boolean) {
         if (firstTime) remote.optJSONObject("settings")?.let { app.backup.applySettings(it) }
         app.wishlist.merge(remote.optJSONObject("wishlist"))
         app.collectionArt.merge(remote.optJSONArray("collectionCovers"))
+        // A file a phone on 1.4 wrote last has none, and changes nothing here.
+        app.stats.mergeSynced(remote.optJSONObject("stats"))
+
+        // Transcription (1.4): keys and the service, whichever was set last.
+        app.secrets.mergeProperties(properties)
+        remote.optJSONObject("transcription")?.let { t ->
+            // (In the file itself only in 1.4's, which was in the hidden folder.)
+            app.secrets.mergeSynced(t.optJSONObject("keys"))
+            val at = t.optLong("at")
+            val name = t.optString("service").takeIf { !t.isNull("service") && it.isNotBlank() }
+            val service = name?.let { runCatching { TranscriptService.valueOf(it) }.getOrNull() }
+            // A phone that never chose takes the account's choice however old
+            // it is: one with no time ("at" 0) would never win otherwise.
+            val neverChose = app.settings.transcriptService.value == null && app.settings.transcriptServiceAt == 0L
+            if (at > app.settings.transcriptServiceAt || (neverChose && service != null)) {
+                app.settings.setTranscriptService(service, maxOf(at, 1L))
+            }
+        }
+        // Still never chosen, with exactly one service's key here: that one.
+        if (app.settings.transcriptService.value == null && app.settings.transcriptServiceAt == 0L) {
+            TranscriptService.entries.singleOrNull { app.secrets.has(SecretStore.keyFor(it)) }
+                ?.let { app.settings.setTranscriptService(it, 1L) }
+        }
 
         // Removals, both ways: the account's join this phone's.
         val removed = readRemoved()
@@ -453,6 +553,8 @@ class GoogleAccount(private val app: GlassBookApp) {
         }
         library.replaceAll(books)
         library.setPending(waiting)
+        withContext(Dispatchers.Main) { app.player.goToSaved() }
+        app.stats.booksChanged()
 
         // Covers for books that just arrived from Drive.
         newFromDrive.forEach { book -> app.drive.fetchCover(token, book) }
@@ -460,18 +562,51 @@ class GoogleAccount(private val app: GlassBookApp) {
 
     // ------------------------------------------------------------------ REST
 
-    private data class RemoteFile(val id: String, val modifiedTime: String)
+    /** [properties] are the file's private ones, which only GlassBook sees (see [SecretStore.syncedProperties]). */
+    internal data class RemoteFile(val id: String, val modifiedTime: String, val name: String, val properties: Map<String, String> = emptyMap())
 
-    /** The account's library files, newest first (normally one). */
-    private suspend fun listRemote(token: String): List<RemoteFile> {
-        val q = URLEncoder.encode("name = '$FILE_NAME'", "UTF-8")
-        val fields = URLEncoder.encode("files(id,modifiedTime)", "UTF-8")
-        val (_, body) = call("GET", "$API/files?spaces=appDataFolder&q=$q&fields=$fields&orderBy=modifiedTime%20desc&pageSize=20", token)
+    /**
+     * The account's library files, newest first (normally one). `drive.file`
+     * only ever lists files GlassBook made, on any of the project's clients.
+     */
+    private suspend fun listRemote(token: String): List<RemoteFile> =
+        list(token, "drive", "name = '$FILE_NAME' and trashed = false", 20)
+
+    /** GlassBook's files in one of Drive's two places, newest first. */
+    internal suspend fun list(token: String, spaces: String, query: String, size: Int): List<RemoteFile> {
+        val q = URLEncoder.encode(query, "UTF-8")
+        val fields = URLEncoder.encode("files(id,name,modifiedTime,appProperties)", "UTF-8")
+        val (_, body) = call("GET", "$API/files?spaces=$spaces&q=$q&fields=$fields&orderBy=modifiedTime%20desc&pageSize=$size", token)
         val files = JSONObject(body).optJSONArray("files") ?: JSONArray()
         return (0 until files.length()).mapNotNull { i ->
             val f = files.optJSONObject(i) ?: return@mapNotNull null
-            RemoteFile(f.optString("id"), f.optString("modifiedTime"))
+            val own = f.optJSONObject("appProperties")
+            RemoteFile(
+                f.optString("id"), f.optString("modifiedTime"), f.optString("name"),
+                own?.keys()?.asSequence()?.associateWith { own.optString(it) }.orEmpty()
+            )
         }
+    }
+
+    /**
+     * The library 1.3 and 1.4 kept in the hidden app folder, for an account
+     * with none in the GlassBook folder yet. Null when there's none or it
+     * can't be read.
+     */
+    private suspend fun legacyLibrary(): String? = runCatching {
+        val token = legacyToken() ?: return@runCatching null
+        list(token, "appDataFolder", "name = '$LEGACY_FILE_NAME'", 1).firstOrNull()?.let { download(token, it) }
+    }.getOrNull()
+
+    /**
+     * Access to the hidden folder, for what 1.3 and 1.4 left there. Never
+     * asks: it's only there for someone who gave it to one of those, and
+     * someone who didn't has nothing in it. Never on a TV, which can't have it.
+     */
+    internal suspend fun legacyToken(): String? {
+        if (tv.signedIn) return null
+        val result = Identity.getAuthorizationClient(app).authorize(legacyRequest).await()
+        return result.accessToken?.takeIf { !result.hasResolution() }
     }
 
     private suspend fun download(token: String, file: RemoteFile): String =
@@ -479,12 +614,22 @@ class GoogleAccount(private val app: GlassBookApp) {
 
     /** Writes the new document, then removes the old ones, so there's never a moment with none. */
     private suspend fun upload(token: String, json: String, old: List<RemoteFile>) {
+        // In the GlassBook folder, where someone may come across it, so it says what it is.
         val metadata = JSONObject().apply {
             put("name", FILE_NAME)
             put("mimeType", "application/json")
-            put("parents", JSONArray().put("appDataFolder"))
+            put("parents", JSONArray().put(app.drive.rootFolder(token)))
+            put("description", "GlassBook keeps your books, places, bookmarks and collections here so they follow you to your other phones and your TV.")
+            put("appProperties", JSONObject(app.secrets.syncedProperties()))
         }
-        val created = multipart(token, metadata, json.toByteArray(), "application/json; charset=UTF-8")
+        val content = json.toByteArray()
+        val created = try {
+            multipart(token, metadata, content, "application/json; charset=UTF-8")
+        } catch (e: Refused) {
+            // The keys are extra. If they were what Drive didn't like, the library goes without them.
+            if (metadata.remove("appProperties") == null) throw e
+            multipart(token, metadata, content, "application/json; charset=UTF-8")
+        }
         old.filter { it.id != created }.forEach { f -> runCatching { call("DELETE", "$API/files/${f.id}", token) } }
     }
 
@@ -536,6 +681,7 @@ class GoogleAccount(private val app: GlassBookApp) {
             if (code == 401) throw Unauthorized()
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            if (code in 400..499) throw Refused(code)
             if (code !in 200..299) error("Drive $code")
             code to text
         } finally {
@@ -561,13 +707,12 @@ class GoogleAccount(private val app: GlassBookApp) {
     }
 
     companion object {
-        val SCOPES = listOf(
-            "https://www.googleapis.com/auth/drive.appdata",
-            "https://www.googleapis.com/auth/drive.file"
-        )
+        const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+        const val LEGACY_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
         const val API = "https://www.googleapis.com/drive/v3"
         const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
-        private const val FILE_NAME = "glassbook-library.json"
+        private const val FILE_NAME = "GlassBook library.json"
+        private const val LEGACY_FILE_NAME = "glassbook-library.json"
         private const val KEY_SIGNED_IN = "signed_in"
         private const val KEY_NAME = "name"
         private const val KEY_EMAIL = "email"

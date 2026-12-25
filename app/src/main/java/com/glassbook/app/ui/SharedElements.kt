@@ -1,5 +1,7 @@
 package com.glassbook.app.ui
 
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.cos
@@ -10,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Outline
@@ -23,6 +26,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.getValue
 
 /**
  * Shared-element plumbing.
@@ -175,9 +190,131 @@ internal object MiniArtShape {
      * the player.
      */
     @JvmField var bigCorner: Float = 0f
+    /**
+     * The player's cover's side in pixels, when it's smaller than where the
+     * shape starts changing (280dp): then it starts from there, so the cover
+     * is exactly its own shape the moment it starts moving. 0: not set.
+     */
+    @JvmField var bigSide: Float = 0f
+    /** Material Glass: the bubble is the seven-sided cookie (cookie7Radius). */
+    @JvmField var seven: Boolean = false
     /** Sea Glass: the bubble is a pebble (seaBubbleOutline), at this turn. */
     @JvmField var sea: Boolean = false
     @JvmField var seaTurn: Float = 0f
+}
+
+/**
+ * Draws this above the flying cover while the player opens and closes.
+ *
+ * A shared element flies in the overlay, above the whole window, so the
+ * full player's top scrim and handle sat under the cover for the entire
+ * flight and only showed up when it landed, a beat after the player had
+ * opened. Rendered in the overlay one layer up, they're there from the
+ * start. The overlay doesn't inherit the player's own fade, so the alpha
+ * follows the player's enter/exit transition here.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.aboveFlyingArtwork(scope: AnimatedVisibilityScope?): Modifier {
+    val shared = LocalSharedTransitionScope.current ?: return this
+    val visibility = scope ?: return this
+    val shown = visibility.transition.animateFloat(label = "aboveFlyingArtwork") { state ->
+        if (state == EnterExitState.Visible) 1f else 0f
+    }
+    return with(shared) {
+        this@aboveFlyingArtwork
+            .renderInSharedTransitionScopeOverlay(zIndexInOverlay = 1f)
+            .graphicsLayer { alpha = shown.value }
+    }
+}
+
+/**
+ * Where the mini player stands, for the player to close on (1.4): its card
+ * (or the bubble) and its cover, in root coordinates, the card's corner and
+ * color, and whether the card is solid there (the bubble and the Liquid
+ * Glass capsule aren't, so the player fades into them rather than landing on
+ * them). Written by whichever mini player is showing, each time it's placed
+ * or drawn. While the player is open the mini player isn't composed, so this
+ * is where it last stood, which is where it comes back.
+ */
+internal object MiniHome {
+    /** Where something is in the window, told each time it moves; whole, whatever it's cut off by. */
+    fun Modifier.told(tell: (Rect) -> Unit): Modifier = onGloballyPositioned { tell(it.findRootCoordinates().localBoundingBoxOf(it, clipBounds = false)) }
+
+    var card: Rect? = null
+    var art: Rect? = null
+    var corner: Float = 0f
+    var color: Color = Color.Unspecified
+    var solid: Boolean = true
+    /** Material Glass's own: the tones of what's written on it, for the player to land wearing the same. */
+    var tones: com.glassbook.app.ui.liquid.GlassTones? = null
+    /** Where what goes along with the cover is: the episode's name, the line and play (PlayerFlight.kt). Null where there's none of it, or it isn't known. */
+    var title: Rect? = null
+    var show: Rect? = null
+    var line: Rect? = null
+    var play: Rect? = null
+    /** What they're in there: the words, the line, and play with its symbol. And how big the name is, in sp. */
+    var ink: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified
+    var accent: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified
+    var fill: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified
+    var glyph: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified
+    var titleSp: Float = 15f
+    /** Material Glass: the page it's glass over. */
+    var page: com.glassbook.app.ui.liquid.LiquidBackdrop? = null
+}
+
+/**
+ * The playing show's cover while the player turns into the show's page, or
+ * the page back into the player (openPlayingShow in GlassBookRoot). They have
+ * the same cover, but not quite in the same place or at the same size, so
+ * while one fades into the other both of them have it at the same point of
+ * the way between: there's one cover to be seen, moving.
+ */
+internal object CoverBetween {
+    /** Whether one's turning into the other now. Neither moves its cover otherwise. */
+    var on by mutableStateOf(false)
+    /** 0 where the player has it, 1 where the page does. Read while laying out. */
+    val at = mutableFloatStateOf(0f)
+    /** Where each of them has it, on the screen, and how round the page's corners are. */
+    var player: Rect? = null
+    var page: Rect? = null
+    var corner: Float = 0f
+
+    fun begin(from: Float) {
+        // (Whichever is there has said where. The other one will, as it's laid out.)
+        if (from < 0.5f) page = null else player = null
+        at.floatValue = from
+        on = true
+    }
+
+    /** Where it is now, or null if there's nowhere for it to be going. */
+    fun now(): Rect? {
+        if (!on) return null
+        val a = player ?: return null
+        val b = page ?: return null
+        val t = at.floatValue
+        fun m(x: Float, y: Float) = x + (y - x) * t
+        return Rect(m(a.left, b.left), m(a.top, b.top), m(a.right, b.right), m(a.bottom, b.bottom))
+    }
+}
+
+/** A show page's cover, [side] across, for [CoverBetween] to move while the player's turning into the page. */
+internal fun Modifier.betweenPlayer(side: androidx.compose.ui.unit.Dp, corner: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, _ ->
+    val s = side.roundToPx()
+    val size = CoverBetween.player?.takeIf { CoverBetween.on }?.let { a ->
+        val t = CoverBetween.at.floatValue
+        IntSize((a.width + (s - a.width) * t).roundToInt().coerceAtLeast(1), (a.height + (s - a.height) * t).roundToInt().coerceAtLeast(1))
+    } ?: IntSize(s, s)
+    val placeable = measurable.measure(Constraints.fixed(size.width, size.height))
+    layout(s, s) {
+        val own = coordinates?.takeIf { it.isAttached }?.positionInRoot()
+        if (own != null) {
+            CoverBetween.page = Rect(own, Size(s.toFloat(), s.toFloat()))
+            CoverBetween.corner = corner.toPx()
+        }
+        val now = if (own == null) null else CoverBetween.now()
+        if (now == null) placeable.place(0, 0) else placeable.place((now.left - own!!.x).roundToInt(), (now.top - own.y).roundToInt())
+    }
 }
 
 /**
@@ -198,7 +335,9 @@ internal val FlightClip: Shape = object : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val side = minOf(size.width, size.height)
         val small = with(density) { 48.dp.toPx() }
-        val big = with(density) { 280.dp.toPx() }
+        val big = with(density) { 280.dp.toPx() }.let { b ->
+            if (MiniArtShape.bigSide > small * 2f) minOf(b, MiniArtShape.bigSide) else b
+        }
         val t = ((big - side) / (big - small)).coerceIn(0f, 1f)
         if (MiniArtShape.bubble >= 1f) {
             if (MiniArtShape.sea) {
@@ -213,24 +352,30 @@ internal val FlightClip: Shape = object : Shape {
                 )
                 return Outline.Generic(path)
             }
-            return Outline.Generic(bubbleFlightPath(size, t))
+            return Outline.Generic(bubbleFlightPath(size, t, MiniArtShape.bigCorner))
         }
         val radius = MiniArtShape.bigCorner * (1f - t) + MiniArtShape.roundness * side * t * t
         return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius)))
     }
 }
 
-private fun bubbleFlightPath(size: Size, t: Float): Path {
+private fun bubbleFlightPath(size: Size, t: Float, corner: Float): Path {
     // Squareness: a superellipse exponent from 24 (all but a rectangle) down
     // to 2 (an ellipse — a circle once the bounds are square), done by 70%.
     val relax = (t / 0.7f).coerceIn(0f, 1f)
-    val n = 24.0 + (2.0 - 24.0) * (1f - (1f - relax) * (1f - relax))
+    val ease = 1f - (1f - relax) * (1f - relax)
+    val n = 24.0 + (2.0 - 24.0) * ease
     // Scallops grow in over the last 40%, eased at both ends.
     val g = ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
     val depth = CookieDepth * g * g * (3f - 2f * g)
     val a = size.width / 2.0
     val b = size.height / 2.0
-    val steps = 96
+    // A cover with rounded corners of its own (Sea Glass's inset one) starts
+    // from exactly those: its corners round on out to the circle instead,
+    // finer stepped so they stay round while large.
+    val rounded = corner > 0f
+    val cornerNow = if (rounded) corner + (minOf(a, b) - corner) * ease else 0.0
+    val steps = if (rounded) 192 else 96
     val path = Path()
     for (i in 0..steps) {
         val theta = -PI / 2 + 2 * PI * i / steps
@@ -238,13 +383,41 @@ private fun bubbleFlightPath(size: Size, t: Float): Path {
         val s = abs(sin(theta))
         // Superellipse radius in this direction; written as a·b / (…)^(1/n)
         // so the powers stay in range at any size.
-        val se = a * b / ((b * c).pow(n) + (a * s).pow(n)).pow(1.0 / n)
+        val se = if (rounded) roundedRectRadius(c, s, a, b, cornerNow)
+        else a * b / ((b * c).pow(n) + (a * s).pow(n)).pow(1.0 / n)
         // As cookiePath: shrunk by the depth so the crests land on the edge.
-        val r = se * (1.0 + depth * cos(CookieLobes * (theta + MiniArtShape.rotation))) / (1.0 + depth)
+        val r = if (MiniArtShape.seven) {
+            se * (1.0 + (cookie7Radius(theta + PI / 2 + MiniArtShape.rotation, 7.0 / 31.0) / (24.0 / 31.0) - 1.0) * g * g * (3f - 2f * g))
+        } else {
+            se * (1.0 + depth * cos(CookieLobes * (theta + MiniArtShape.rotation))) / (1.0 + depth)
+        }
         val x = (a + r * cos(theta)).toFloat()
         val y = (b + r * sin(theta)).toFloat()
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
     return path
+}
+
+/**
+ * How far a rounded rectangle's edge is from its middle in the direction
+ * whose cosine and sine are [c] and [s] (both taken positive): half-sides
+ * [a] and [b], corners [r].
+ */
+private fun roundedRectRadius(c: Double, s: Double, a: Double, b: Double, r: Double): Double {
+    val rr = r.coerceIn(0.0, minOf(a, b))
+    // The straight sides first: the right one, then the top.
+    if (c > 1e-9) {
+        val t = a / c
+        if (t * s <= b - rr) return t
+    }
+    if (s > 1e-9) {
+        val t = b / s
+        if (t * c <= a - rr) return t
+    }
+    // Then the corner's arc, round (a − r, b − r).
+    val ox = a - rr
+    val oy = b - rr
+    val dot = c * ox + s * oy
+    return dot + kotlin.math.sqrt((dot * dot - (ox * ox + oy * oy) + rr * rr).coerceAtLeast(0.0))
 }

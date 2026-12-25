@@ -43,8 +43,9 @@ object SleepTimer {
     private val _remainingMs = MutableStateFlow<Long?>(null)
     val remainingMs: StateFlow<Long?> = _remainingMs.asStateFlow()
 
-    /** What a shake re-arms: the same minutes, or the end of the next chapter. */
-    private var lastMinutes = 0
+    /** What a shake re-arms: the same minutes, or the end of the next chapter. The rail starts here too. */
+    var lastMinutes = 0
+        private set
     private var lastWasChapter = false
 
     /** Mirrored from Settings by the app; read by the service. */
